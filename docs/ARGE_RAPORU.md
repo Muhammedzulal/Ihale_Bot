@@ -1,0 +1,163 @@
+# İhale Bot — Ar-Ge Raporu
+
+**Ders:** Dijital Dönüşüm · **Proje:** Kamu ihale ilanlarının otomatik toplanması ve yapay zekâ destekli analizi
+**Veri tarihi:** 4 Aralık 2026 · Tüm sayılar `python -m ihalebot experiment` çıktısından (`reports/metrics.json`) alınmıştır.
+
+## 1. Problem
+
+Kamu ihaleleri her gün yüzlerce ilanla yayımlanıyor (veri setimizde iş günü başına ortalama ~200 ihale ilanı).
+Firmaların kendileriyle ilgili ihaleleri bulması, şartlarını (iş deneyimi oranı, istenen belgeler, numune vb.)
+okuyup katılıp katılamayacağına karar vermesi el ile yapıldığında saatler alıyor. Projenin amacı bu süreci
+uçtan uca otomatikleştirmek:
+
+1. İlanları düzenli olarak toplamak ve yapılandırılmış veriye dönüştürmek,
+2. İlan metninden kritik gereksinimleri otomatik çıkarmak,
+3. İlanları içeriğine göre sınıflandırmak, benzer ihaleleri eşleştirmek,
+4. Olağandışı (anomali) ilanları ve katılımı zor ihaleleri işaretlemek,
+5. Kullanıcı kriterlerine uyan yeni ihaleleri anında bildirmek.
+
+## 2. Veri
+
+| | |
+|---|---|
+| Kaynak | ilan.gov.tr (Basın İlan Kurumu) JSON API'si — ihale ilanları (`ats=3`) |
+| Kayıt | **4.033 ihale ilanı** (çekim anında yayında olan ilanların tamamı) |
+| Kurum / il | 2.009 farklı idare, 81 il |
+| Tür | Mal Alımı 1.653 · Hizmet Alımı 1.306 · Yapım İşi 637 · Satış 239 · Kiraya Verme 179 |
+| Usul | 4734 KİK açık ihale 3.388 · 2886 DİK 345 · diğer yönetmelikler 300 |
+
+Her ilan için liste ve detay uç noktası çağrılır; HTML ilan metni düz metne çevrilir, İKN, ihale tarihi/saati,
+usul, tür, kategori ağacı ve ihale konusu (işin adı + niteliği) ayrıştırılır. Etiketler (ihale türü ve
+51 alt kategori) sitenin kendi kategori ağacından gelir; bu sayede elle etiketleme yapmadan denetimli
+öğrenme mümkün olmuştur.
+
+![Günlük ilan sayısı](../reports/gunluk_ilan.png)
+
+*Hafta sonları ilan yayımlanmıyor; Pazartesi günleri belirgin bir birikme var.*
+
+**Mimari karar:** İlk prototip Playwright ile sayfadaki linkleri topluyordu (yalnızca başlık + link, menü
+linkleri de karışıyordu). Sitenin arayüzünün kullandığı JSON API'si bulunarak doğrudan çağrıldı; bu,
+hem 10 kattan fazla hızlı hem de alan bazında yapısal veri sağlıyor. Bot korumasına karşı yedek olarak
+aynı istekleri gerçek bir Chromium oturumunun içinden yapan Playwright modu korunmuştur.
+
+## 3. Yöntemler
+
+### 3.1 Gereksinim çıkarımı (kural tabanlı NLP)
+
+KİK standart ilan formundaki yeterlik maddeleri (4.x) düzenli ifadeler ve anahtar kelime sözlükleri ile
+yapılandırılmış alanlara dönüştürülür: iş deneyimi oranı, 22 belge türü (ISO 9001/14001/45001/27001, TSE, CE,
+yetki belgesi, kapasite raporu, bilanço, iş hacmi…), numune, yerli istekli sınırlaması, fiyat dışı unsur,
+kısmi teklif, marka ifadesi, 2886 ilanlarında muhammen bedel ve geçici teminat. Aynı modül PDF/DOCX
+şartnamelere de uygulanır (`sartname` komutu ve panel).
+
+3.356 KİK ilanında bulunma oranları:
+
+| Gereksinim | Oran |
+|---|---|
+| Sadece yerli istekliler | %81,7 |
+| İş deneyimi belgesi (oranı çıkarılabilen) | %58,1 |
+| Yerli malı belgesi | %46,0 |
+| Yetki / faaliyet belgesi | %38,8 |
+| Numune | %10,0 |
+| Yetkili satıcı / servis belgesi | %7,7 |
+| Bilanço / iş hacmi (mali yeterlik) | %7,1 / %6,9 |
+| Marka ifadesi | %5,6 |
+| TSE belgesi | %5,5 |
+
+İş deneyimi oranı dağılımı belirgin biçimde %25 (759 ilan) ve %50 (345) değerlerinde yoğunlaşıyor;
+%80 ve üzeri oran isteyen 222 ilan, katılım zorluğu skorunda ağırlıklandırılmıştır.
+
+### 3.2 Metin sınıflandırma
+
+* **Görev A:** ihale türü (5 sınıf, 4.014 örnek; çoğunluk sınıfı taban doğruluğu 0,412)
+* **Görev B:** alt kategori (≥15 örneği olan 51 sınıf, 2.861 örnek; taban doğruluğu 0,103)
+* **Girdi seviyeleri:** yalnız başlık · başlık + ihale konusu · başlık + konu + tam metin
+* **Modeller:** TF-IDF (kelime 1-2 gram) + Complement Naive Bayes / Logistic Regression / LinearSVC, ve
+  kelime + karakter (3-5 gram) TF-IDF birleşimi + LinearSVC
+* **Değerlendirme:** 5 katlı tabakalı çapraz doğrulama; doğruluk, macro-F1, ağırlıklı F1
+
+![Alt kategori karşılaştırması](../reports/model_karsilastirma_alt_kategori.png)
+
+![İhale türü karşılaştırması](../reports/model_karsilastirma_ihale_turu.png)
+
+**Bulgular**
+
+* En iyi alt kategori modeli **kelime+karakter TF-IDF + LinearSVC, başlık + konu girdisi:
+  doğruluk 0,819, macro-F1 0,757** (taban 0,103). Bu model canlı sistemde olasılık kalibrasyonu
+  (`CalibratedClassifierCV`) ile kullanılır ve her tahmine bir güven değeri verir.
+* İhale türünde tam metin en iyi sonucu veriyor (macro-F1 0,959), çünkü metindeki "mal alımı / yapım işi"
+  kalıpları türü doğrudan ele veriyor. Alt kategoride ise **tam metin eklemek sonucu kötüleştiriyor**
+  (0,757 → 0,742): ilan metinlerinin büyük kısmı tüm ilanlarda ortak olan yasal kalıp cümlelerden oluşuyor ve
+  ayırt edici sinyali sulandırıyor. Bu yüzden parser'da "ihale konusu" alanının ayrıca çıkarılması
+  sınıflandırma başarısına doğrudan katkı sağlıyor.
+* Karakter n-gramları, Türkçenin eklemeli yapısından kaynaklanan kelime biçimi çeşitliliğini (alım/alımı/alımları)
+  kök bulucu kullanmadan yakaladığı için her girdi seviyesinde en iyi sonucu verdi.
+* En iyi sınıflar: Sigorta hizmeti (F1 1,00), Akaryakıt (0,98), Elektrik enerjisi (0,98), İSG hizmeti (0,97).
+  En zayıf sınıflar: "Genel Sarf Malzeme" (0,22), "Şarküteri ve Kahvaltılık Gıda" (0,31), "Gıda" (0,42).
+  Zayıf sınıflar zaten anlamca üst üste binen kategoriler; en çok karıştırılan çiftler "Araç Kiralama" ↔
+  "Personel/Öğrenci Servisi" ve "Muhtelif Tadilat" ↔ "Bina Yapım İşleri". Yani hataların önemli kısmı
+  sitenin kendi kategori şemasının belirsizliğinden kaynaklanıyor.
+
+### 3.3 Benzer ihale eşleştirme
+
+İhale konusu metinlerinin TF-IDF vektörleri arasında kosinüs benzerliği ile her ilan için en benzer 5 ilan
+(benzerlik ≥ 0,25) bulunur. Aynı yöntem yüklenen bir şartnameye en benzer geçmiş ihaleleri getirmek için de
+kullanılır. Bu eşleştirme anomali modülündeki "olası ihale bölme" kuralının da temelidir.
+
+### 3.4 Anomali tespiti
+
+Kapsam: 3.356 KİK ilanı (düzeltme ve iptal duyuruları hariç). Her ihale türü için ayrı ayrı:
+
+* **İstatistiksel:** 9 özellik (ilan süresi, metin uzunluğu, belge sayısı, iş deneyimi oranı, yeterlik madde
+  sayısı, numune, marka ifadesi, fiyat dışı unsur, mali yeterlik) standartlaştırılıp **IsolationForest**
+  (300 ağaç, %5 kontaminasyon) uygulanır. İşaretlenen ilan için z-skoru en yüksek özellikler gerekçe olarak yazılır.
+* **Kural tabanlı:** 7 günden kısa ilan süresi; metinde marka ifadesi (4734/12 gereği teknik şartnamede kural
+  olarak marka belirtilemez); **olası ihale bölme** (aynı idarenin, aynı türde, ≥0,8 benzerlikte en az 2 ilanı daha).
+
+Sonuç: **191 ilan (%5,7)** anomali olarak işaretlendi; 17'si olası ihale bölme örüntüsü taşıyor. En sık
+gerekçeler olağandışı yüksek belge sayısı (74), olağandışı uzun ilan metni (68) ve türünde nadir görülen
+şartlardır (numune, mali yeterlik vb.).
+
+> Anomali işareti bir usulsüzlük tespiti değildir; insan incelemesi için önceliklendirme sinyalidir.
+> Etiketli bir "usulsüz ilan" veri seti bulunmadığından anomali modülünün doğruluğu ölçülememiştir
+> (bkz. Kısıtlar).
+
+### 3.5 Katılım zorluğu / risk skoru
+
+Firma bakış açısıyla 0-100 arası açıklanabilir bir skor: kısa teklif hazırlama süresi (<10 gün +20, <15 gün +10),
+iş deneyimi oranı (≥%80 +25, ≥%50 +15), numune (+10), ek belge sayısı (belge başına +5, en fazla +20),
+mali yeterlik (+10), fiyat dışı unsur (+10), marka ifadesi (+5), anomali (+15). Her puanın gerekçesi
+kullanıcıya gösterilir. Dağılım: **Düşük 3.400 · Orta 593 · Yüksek 40.**
+
+## 4. Sistem
+
+| Katman | Teknoloji |
+|---|---|
+| Toplama | requests (JSON API), Playwright (yedek), APScheduler (periyodik), artımlı çekim |
+| Doküman | pdfplumber / pypdf, python-docx |
+| Depolama | SQLite (ihaleler, analizler, bildirimler, çalışma günlüğü) |
+| Analiz | scikit-learn (TF-IDF, LinearSVC, LogisticRegression, ComplementNB, IsolationForest) |
+| Sunum | FastAPI (REST + Swagger), Streamlit + Plotly (panel) |
+| Bildirim | Telegram Bot API, SMTP e-posta; JSON tabanlı kural tanımı |
+
+Bir tam çevrim (4.033 ilan) analizi yaklaşık 10 saniye, tüm deney düzeneği (24 model × 5 kat) yaklaşık 5 dakika sürmektedir.
+
+## 5. Kısıtlar
+
+* **Fiyat tahmini yapılamadı.** ilan.gov.tr, KİK ilanlarında yaklaşık maliyeti yayımlamıyor (4.033 ilanın
+  hiçbirinde `attrEstimatedPrice` dolu değil); ihale sonuç bedelleri de bu kaynakta yok. Muhammen bedel
+  yalnızca 2886 sayılı satış/kira ilanlarında metinden çıkarılabiliyor (71 ilan). Fiyat ve rekabet (teklif sayısı)
+  modelleri için EKAP sonuç ilanları gerekiyor.
+* **Şartnamelerin kendisi** EKAP'ta, oturum açmayı gerektiriyor. Sistem ilan metnindeki yeterlik bölümünü
+  analiz ediyor; tam şartname için dosyanın kullanıcı tarafından yüklenmesi gerekiyor.
+* **Zaman serisi kısa.** Site yalnızca yayındaki ilanları sunduğu için veri seti ilk çekimde ~4 haftalık.
+  Zamanlayıcı çalıştıkça geçmiş birikecek.
+* **Anomali ve gereksinim çıkarımı için etiketli test seti yok;** kural tabanlı çıkarım için 100 ilanlık
+  elle etiketlenmiş bir doğrulama seti hazırlanması bir sonraki adım olarak önerilir.
+
+## 6. Gelecek çalışmalar
+
+1. EKAP sonuç ilanlarının eklenmesiyle sözleşme bedeli tahmini ve rekabet yoğunluğu (teklif sayısı) modeli.
+2. Gereksinim çıkarımında kural tabanlı yöntemin Türkçe BERT tabanlı varlık tanıma (NER) ile karşılaştırılması.
+3. Kategori modelinin Türkçe cümle gömmeleri (sentence-transformers) ile karşılaştırılması.
+4. Kullanıcı geri bildirimiyle ("bu ihale benimle ilgili / değil") kişiselleştirilmiş öneri.

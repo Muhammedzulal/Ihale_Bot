@@ -1,2 +1,116 @@
-# Ihale_Bot
-Dijital dönüşüm dersi kapmasındaki 3 kişilik ihale bot projemiz
+# İhale Bot
+
+Dijital Dönüşüm dersi kapsamındaki 3 kişilik proje: **ilan.gov.tr** üzerindeki kamu ihale ilanlarını
+otomatik toplayan, NLP/ML ile analiz eden, REST API ve panel üzerinden sunan ve kullanıcı kriterlerine
+uyan yeni ihaleler için Telegram / e-posta bildirimi gönderen sistem.
+
+```
+ilan.gov.tr API ──► collector ──► SQLite ──► analysis (NLP/ML) ──► FastAPI  ──► dış sistemler
+   (requests /       (ayrıştırma,                 ├ gereksinim çıkarımı      Streamlit ──► kullanıcı
+    Playwright)       PDF/DOCX)                   ├ kategori sınıflandırma   Telegram / e-posta
+                                                  ├ benzer ihale arama
+       APScheduler (periyodik)                    ├ anomali tespiti
+                                                  └ katılım zorluğu skoru
+```
+
+## Kurulum
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate          # Windows  (Linux/macOS: source .venv/bin/activate)
+pip install -r requirements.txt
+playwright install chromium     # yalnızca --mode playwright kullanılacaksa
+copy .env.example .env          # bildirim ayarları için doldurun
+```
+
+## Hızlı başlangıç
+
+```bash
+python -m ihalebot collect --pages 200   # tüm aktif ihaleleri çek (~4000 ilan, sayfa başına 20)
+python -m ihalebot analyze               # gereksinim, kategori, benzerlik, anomali, risk
+python -m ihalebot experiment            # Ar-Ge deneyleri -> reports/metrics.json + grafikler
+streamlit run dashboard/app.py           # panel: http://localhost:8501
+uvicorn api.main:app --reload            # API:   http://127.0.0.1:8000/docs
+```
+
+Hazır veri seti ile denemek için (çekmeden):
+
+```bash
+python -m ihalebot import data/ornek/ihaleler_2026-12-04.json.gz
+python -m ihalebot analyze
+```
+
+Diğer komutlar:
+
+| Komut | Açıklama |
+|---|---|
+| `python -m ihalebot collect --pages 10` | Artımlı çekim: bilinen ilanlara gelince durur |
+| `python -m ihalebot collect --mode playwright --show` | API doğrudan engellenirse gerçek tarayıcı üzerinden çeker |
+| `python -m ihalebot run` | collect + analyze + yeni ilanlar için bildirim |
+| `python -m ihalebot schedule --hours 6` | APScheduler ile 6 saatte bir `run` |
+| `python -m ihalebot notify --dry-run` | Gönderilecek bildirimleri önizle |
+| `python -m ihalebot sartname dosya.pdf` | PDF/DOCX şartnameden gereksinim çıkarımı + benzer ihaleler |
+| `python -m ihalebot stats` | Veri tabanı özeti |
+| `pytest` | Testler |
+
+## Proje yapısı
+
+```
+ihalebot/
+  config.py                 ayarlar (.env okunur)
+  db.py                     SQLite şeması ve sorgular (API ve panel ortak kullanır)
+  collector/
+    ilan_api.py             ilan.gov.tr JSON API istemcisi (requests + Playwright yedek modu)
+    parser.py               API yanıtı -> yapılandırılmış kayıt (İKN, tarih, usul, tür, konu...)
+    documents.py            PDF (pdfplumber/pypdf), DOCX, HTML, TXT metin çıkarma
+    legacy_playwright_scraper.py   ilk prototip (link toplama), referans için
+  analysis/
+    requirements.py         kural tabanlı NLP: iş deneyimi oranı, belgeler, numune, yerli istekli, muhammen bedel...
+    classifier.py           TF-IDF + NB / LogReg / LinearSVC karşılaştırması, kalibre edilmiş kategori modeli
+    scoring.py              benzerlik (kosinüs), IsolationForest + kural anomali, katılım zorluğu skoru
+    experiments.py          Ar-Ge deney düzeneği ve grafikler
+  notify/                   Telegram Bot API ve SMTP bildirimleri
+api/main.py                 FastAPI uç noktaları
+dashboard/app.py            Streamlit paneli
+config/bildirim_kurallari.json   bildirim kriterleri
+tools/browser_export.js     tarayıcı konsolundan veri dışa aktarma (son çare yedek)
+docs/ARGE_RAPORU.md         Ar-Ge raporu
+```
+
+## Veri kaynağı
+
+ilan.gov.tr'nin arayüzünün kullandığı JSON uç noktaları:
+
+* `POST /api/api/services/app/Ad/AdsByFilter` — `{"keys": {"ats": [3]}, "skipCount": 0, "maxResultCount": 20}` (ats=3 → ihale)
+* `GET /api/api/services/app/AdDetail/GetAdDetail?id=<id>` — HTML ilan metni, kategori ağacı, usul/tür/tarih/İKN filtreleri
+
+Sayfa başına en fazla 20 kayıt döner. İstekler arasında varsayılan 0,4 sn bekleme vardır (`IHALEBOT_DELAY`).
+Şartname dokümanlarının kendisi EKAP'ta (giriş gerektirir) olduğundan sistem ilan metnini analiz eder;
+elde edilen şartname PDF/DOCX dosyaları `sartname` komutu veya panelden yüklenerek analiz edilir.
+
+## API uç noktaları
+
+| Uç nokta | Açıklama |
+|---|---|
+| `GET /ihaleler` | filtreli liste (`q, il, tur, kategori, baslangic, bitis, min_risk, sadece_anomali, sadece_aktif, limit, offset`) |
+| `GET /ihaleler/{id}` | detay + gereksinimler + risk + anomali + benzer ihaleler |
+| `GET /istatistikler` | tür / il / kategori / günlük dağılımlar |
+| `GET /filtreler` | filtre seçenekleri |
+| `GET /anomaliler` | anomali işaretli ihaleler |
+| `GET /model/metrikler` | deney sonuçları |
+| `POST /sartname/analiz` | dosya yükleyerek şartname analizi |
+| `POST /gorevler/calistir` | toplama+analiz+bildirim işini arka planda başlatır |
+
+## Bildirimler
+
+`config/bildirim_kurallari.json` içinde anahtar kelime, il, tür, kategori ve en yüksek risk eşiği
+ile kurallar tanımlanır. `.env` içinde `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` (BotFather) ve/veya
+SMTP bilgileri girilir. Aynı ihale aynı kural için bir kez bildirilir (`bildirimler` tablosu).
+
+## Görev dağılımı
+
+| Kişi | Modüller |
+|---|---|
+| 1 — Veri toplama & pipeline | `collector/`, `__main__.py` (collect/schedule), `tools/` |
+| 2 — Ar-Ge & yapay zekâ | `analysis/`, `docs/ARGE_RAPORU.md`, `reports/` |
+| 3 — Backend, panel & entegrasyon | `db.py`, `api/`, `dashboard/`, `notify/` |

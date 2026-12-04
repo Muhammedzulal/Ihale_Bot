@@ -1,0 +1,20 @@
+[
+  {
+    "ad": "Bilişim ve yazılım ihaleleri",
+    "anahtar_kelimeler": ["yazılım", "lisans", "bilgi sistemi", "bilgisayar", "sunucu", "siber", "veri merkezi"],
+    "iller": [],
+    "turler": [],
+    "kategoriler": [],
+    "max_risk": 100,
+    "kanallar": ["telegram"]
+  },
+  {
+    "ad": "İstanbul düşük zorluklu hizmet alımları",
+    "anahtar_kelimeler": [],
+    "iller": ["İSTANBUL"],
+    "turler": ["Kiralama ve Hizmet Alımı"],
+    "kategoriler": [],
+    "max_risk": 30,
+    "kanallar": ["email"]
+  }
+]

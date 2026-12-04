@@ -1,0 +1,50 @@
+"""Proje genelindeki ayarlar. Değerler ortam değişkenlerinden veya .env dosyasından okunur."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = ROOT / "data"
+MODEL_DIR = ROOT / "models"
+REPORT_DIR = ROOT / "reports"
+CONFIG_DIR = ROOT / "config"
+
+
+def _load_dotenv() -> None:
+    """python-dotenv bağımlılığı olmadan basit .env okuyucu."""
+    env_file = ROOT / ".env"
+    if not env_file.exists():
+        return
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+_load_dotenv()
+
+DB_PATH = Path(os.environ.get("IHALEBOT_DB", DATA_DIR / "ihaleler.db"))
+
+# ilan.gov.tr
+ILAN_BASE_URL = "https://www.ilan.gov.tr"
+ILAN_SEARCH_ENDPOINT = "/api/api/services/app/Ad/AdsByFilter"
+ILAN_DETAIL_ENDPOINT = "/api/api/services/app/AdDetail/GetAdDetail"
+ILAN_AD_TYPE_IHALE = 3  # ats parametresi: 3 = İhale
+ILAN_PAGE_SIZE = 20  # API sayfa başına en fazla 20 kayıt döndürüyor
+REQUEST_DELAY_SEC = float(os.environ.get("IHALEBOT_DELAY", "0.4"))
+
+# Bildirimler
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
+SMTP_HOST = os.environ.get("SMTP_HOST", "")
+SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
+SMTP_USER = os.environ.get("SMTP_USER", "")
+SMTP_PASS = os.environ.get("SMTP_PASS", "")
+MAIL_TO = os.environ.get("MAIL_TO", "")
+NOTIFY_RULES_FILE = CONFIG_DIR / "bildirim_kurallari.json"
+
+for _d in (DATA_DIR, MODEL_DIR, REPORT_DIR):
+    _d.mkdir(parents=True, exist_ok=True)

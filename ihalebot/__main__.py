@@ -1,0 +1,166 @@
+"""Komut satırı arayüzü.
+
+Örnekler:
+    python -m ihalebot collect --pages 20          # ilan.gov.tr'den yeni ihaleleri çek
+    python -m ihalebot collect --mode playwright   # API engellenirse tarayıcı üzerinden çek
+    python -m ihalebot import data/ihale_export.json
+    python -m ihalebot analyze                     # NLP/ML analizini çalıştır
+    python -m ihalebot experiment                  # Ar-Ge deneyleri + rapor (reports/)
+    python -m ihalebot notify --dry-run            # bildirimleri önizle
+    python -m ihalebot run                         # collect + analyze + notify
+    python -m ihalebot schedule --hours 6          # 6 saatte bir otomatik çalıştır
+    python -m ihalebot sartname sartname.pdf       # PDF/DOCX şartname analizi
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+import time
+
+
+def _print(obj) -> None:
+    print(json.dumps(obj, ensure_ascii=False, indent=2, default=str))
+
+
+def cmd_collect(a):
+    from .collector import collect
+    r = collect(max_pages=a.pages, mode=a.mode, incremental=not a.full, headless=not a.show)
+    r.pop("yeni_idler", None)
+    _print(r)
+
+
+def cmd_import(a):
+    from .collector import import_export
+    r = import_export(a.path)
+    r.pop("yeni_idler", None)
+    _print(r)
+
+
+def cmd_analyze(a):
+    from .analysis import run_analysis
+    _print(run_analysis(retrain=not a.no_train))
+
+
+def cmd_experiment(a):
+    from .analysis.experiments import run_experiments
+    _print(run_experiments(folds=a.folds))
+
+
+def cmd_notify(a):
+    from .notify import notify
+    r = notify(dry_run=a.dry_run)
+    if a.dry_run:
+        for p in r.pop("onizleme", [])[: a.limit]:
+            print(f"--- [{p['kanal']}] {p['kural']}\n{p['mesaj']}\n")
+    _print(r)
+
+
+def run_once(pages: int = 10, mode: str = "requests") -> dict:
+    from .analysis import run_analysis
+    from .collector import collect
+    from .notify import notify
+    c = collect(max_pages=pages, mode=mode)
+    an = run_analysis(retrain=True) if c["yeni"] else {"atlandi": "yeni kayıt yok"}
+    n = notify(ids=c.pop("yeni_idler")) if c["yeni"] else {"gonderilen": 0}
+    return {"toplama": c, "analiz": an, "bildirim": {k: v for k, v in n.items() if k != "onizleme"}}
+
+
+def cmd_run(a):
+    _print(run_once(a.pages, a.mode))
+
+
+def cmd_schedule(a):
+    log = logging.getLogger("schedule")
+    try:
+        from apscheduler.schedulers.blocking import BlockingScheduler
+    except ImportError:
+        BlockingScheduler = None
+    job = lambda: log.info("Periyodik çalışma sonucu: %s", run_once(a.pages, a.mode))  # noqa: E731
+    job()
+    if BlockingScheduler:
+        sch = BlockingScheduler(timezone="Europe/Istanbul")
+        sch.add_job(job, "interval", hours=a.hours, max_instances=1, coalesce=True)
+        log.info("APScheduler başlatıldı: %s saatte bir. Durdurmak için Ctrl+C.", a.hours)
+        sch.start()
+    else:
+        log.info("APScheduler yüklü değil; basit döngü ile %s saatte bir çalışılacak.", a.hours)
+        while True:
+            time.sleep(a.hours * 3600)
+            job()
+
+
+def cmd_sartname(a):
+    from .analysis import analyze_text
+    from .collector.documents import extract_file
+    text = extract_file(a.path)
+    r = analyze_text(text)
+    r["metin_uzunlugu"] = len(text)
+    _print(r)
+
+
+def cmd_stats(a):
+    from . import db
+    with db.connect() as conn:
+        s = db.stats(conn)
+    _print({k: s[k] for k in ("toplam", "aktif", "kurum_sayisi", "anomali", "tur", "risk_seviye")})
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="ihalebot", description="İhale Bot — ilan.gov.tr ihale takip ve analiz aracı")
+    p.add_argument("-v", "--verbose", action="store_true")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("collect", help="ilan.gov.tr'den ihale çek")
+    s.add_argument("--pages", type=int, default=10, help="sayfa sayısı (sayfa başına 20 ilan)")
+    s.add_argument("--mode", choices=["requests", "playwright"], default="requests")
+    s.add_argument("--full", action="store_true", help="artımlı değil, tüm sayfaları yeniden işle")
+    s.add_argument("--show", action="store_true", help="playwright modunda tarayıcıyı göster")
+    s.set_defaults(func=cmd_collect)
+
+    s = sub.add_parser("import", help="tarayıcı dışa aktarımı JSON'unu içe al")
+    s.add_argument("path")
+    s.set_defaults(func=cmd_import)
+
+    s = sub.add_parser("analyze", help="gereksinim/kategori/benzerlik/anomali/risk analizi")
+    s.add_argument("--no-train", action="store_true", help="kayıtlı modeli kullan, yeniden eğitme")
+    s.set_defaults(func=cmd_analyze)
+
+    s = sub.add_parser("experiment", help="model karşılaştırma deneyleri ve Ar-Ge raporu")
+    s.add_argument("--folds", type=int, default=5)
+    s.set_defaults(func=cmd_experiment)
+
+    s = sub.add_parser("notify", help="bildirim gönder")
+    s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--limit", type=int, default=5)
+    s.set_defaults(func=cmd_notify)
+
+    for name, fn, h in (("run", cmd_run, "collect + analyze + notify"), ("schedule", cmd_schedule, "periyodik çalıştır")):
+        s = sub.add_parser(name, help=h)
+        s.add_argument("--pages", type=int, default=10)
+        s.add_argument("--mode", choices=["requests", "playwright"], default="requests")
+        if name == "schedule":
+            s.add_argument("--hours", type=float, default=6)
+        s.set_defaults(func=fn)
+
+    s = sub.add_parser("sartname", help="PDF/DOCX/TXT şartname analizi")
+    s.add_argument("path")
+    s.set_defaults(func=cmd_sartname)
+
+    s = sub.add_parser("stats", help="veri tabanı özeti")
+    s.set_defaults(func=cmd_stats)
+
+    a = p.parse_args(argv)
+    logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s", datefmt="%H:%M:%S")
+    if sys.platform == "win32":
+        try:
+            sys.stdout.reconfigure(encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            pass
+    a.func(a)
+
+
+if __name__ == "__main__":
+    main()
