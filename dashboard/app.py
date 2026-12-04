@@ -107,31 +107,31 @@ with tab_genel:
     fig = px.line(gun, x="gün", y="ilan", color="tür", color_discrete_map=TUR_RENK, markers=True,
                   title="Günlük yayımlanan ihale sayısı")
     fig.update_traces(line_width=2)
-    st.plotly_chart(fig_style(fig), use_container_width=True)
+    st.plotly_chart(fig_style(fig), width="stretch")
 
     a, b = st.columns(2)
     il_say = f["il"].value_counts().head(20).sort_values().reset_index()
     il_say.columns = ["il", "ilan"]
     fig = px.bar(il_say, x="ilan", y="il", orientation="h", title="İl bazlı ihale yoğunluğu (ilk 20)",
                  color_discrete_sequence=[SERIES[0]])
-    a.plotly_chart(fig_style(fig, 520), use_container_width=True)
+    a.plotly_chart(fig_style(fig, 520), width="stretch")
     kat = f["alt_kategori"].value_counts().head(15).sort_values().reset_index()
     kat.columns = ["kategori", "ilan"]
     fig = px.bar(kat, x="ilan", y="kategori", orientation="h", title="Sektör / kategori dağılımı (ilk 15)",
                  color_discrete_sequence=[SERIES[0]])
-    b.plotly_chart(fig_style(fig, 520), use_container_width=True)
+    b.plotly_chart(fig_style(fig, 520), width="stretch")
 
     a, b = st.columns(2)
     tur = f["ihale_turu"].value_counts().reset_index()
     tur.columns = ["tür", "ilan"]
     fig = px.bar(tur, x="tür", y="ilan", color="tür", color_discrete_map=TUR_RENK, title="İhale türleri", text="ilan")
     fig.update_layout(showlegend=False)
-    a.plotly_chart(fig_style(fig), use_container_width=True)
+    a.plotly_chart(fig_style(fig), width="stretch")
     kurum = f["kurum"].value_counts().head(12).sort_values().reset_index()
     kurum.columns = ["kurum", "ilan"]
     fig = px.bar(kurum, x="ilan", y="kurum", orientation="h", title="En çok ihaleye çıkan kurumlar",
                  color_discrete_sequence=[SERIES[0]])
-    b.plotly_chart(fig_style(fig), use_container_width=True)
+    b.plotly_chart(fig_style(fig), width="stretch")
 
 # ------------------------------------------------------------------ liste + detay
 with tab_liste:
@@ -140,7 +140,7 @@ with tab_liste:
          "risk_skoru", "risk_seviye", "anomali_mi", "url"]]
     st.caption(f"{len(show)} kayıt. Bir satır seçerek ayrıntıları görün.")
     ev = st.dataframe(
-        show, use_container_width=True, hide_index=True, height=420, on_select="rerun", selection_mode="single-row",
+        show, width="stretch", hide_index=True, height=420, on_select="rerun", selection_mode="single-row",
         column_config={
             "id": None,
             "baslik": st.column_config.TextColumn("Başlık", width="large"),
@@ -196,17 +196,17 @@ with tab_analiz:
     fig = px.bar(rs, x="seviye", y="ilan", color="seviye", color_discrete_map=RISK_RENK, text="ilan",
                  title="Katılım zorluğu seviyeleri")
     fig.update_layout(showlegend=False)
-    a.plotly_chart(fig_style(fig), use_container_width=True)
+    a.plotly_chart(fig_style(fig), width="stretch")
     fig = px.histogram(f, x="risk_skoru", nbins=20, color_discrete_sequence=[SERIES[0]],
                        title="Zorluk skoru dağılımı")
     fig.update_traces(marker_line_width=2, marker_line_color="white")
-    b.plotly_chart(fig_style(fig), use_container_width=True)
+    b.plotly_chart(fig_style(fig), width="stretch")
 
     tr = f.groupby("ihale_turu")["risk_skoru"].mean().sort_values().reset_index()
     tr.columns = ["tür", "ortalama zorluk"]
     fig = px.bar(tr, x="ortalama zorluk", y="tür", orientation="h", color_discrete_sequence=[SERIES[0]],
                  title="Türe göre ortalama katılım zorluğu")
-    st.plotly_chart(fig_style(fig, 280), use_container_width=True)
+    st.plotly_chart(fig_style(fig, 280), width="stretch")
 
     st.subheader("Anomali işaretli ihaleler")
     with db.connect() as conn:
@@ -216,7 +216,7 @@ with tab_analiz:
                ORDER BY a.anomali_skoru DESC""", conn)
     an = an[an["id"].isin(f["id"])]
     an["anomali_nedenleri"] = an["anomali_nedenleri"].map(lambda s: " · ".join(json.loads(s or "[]")))
-    st.dataframe(an.drop(columns=["id"]), use_container_width=True, hide_index=True,
+    st.dataframe(an.drop(columns=["id"]), width="stretch", hide_index=True,
                  column_config={"url": st.column_config.LinkColumn("İlan", display_text="aç"),
                                 "anomali_skoru": st.column_config.NumberColumn("Skor", format="%.2f"),
                                 "anomali_nedenleri": st.column_config.TextColumn("Nedenler", width="large")})
@@ -246,14 +246,14 @@ with tab_model:
                          hover_data=["accuracy", "weighted_f1", "ornek", "sinif"],
                          labels={"macro_f1": "Macro F1", "model": "", "girdi": "Girdi", "accuracy": "Doğruluk",
                                  "weighted_f1": "Ağırlıklı F1", "ornek": "Örnek", "sinif": "Sınıf"})
-            st.plotly_chart(fig_style(fig, 380), use_container_width=True)
+            st.plotly_chart(fig_style(fig, 380), width="stretch")
         st.markdown("**Sınıf bazlı sonuçlar (en iyi model)**")
         st.dataframe(pd.DataFrame(m["ayrinti"]["sinif_bazli"]).sort_values("f1"), hide_index=True,
-                     use_container_width=True)
+                     width="stretch")
         st.markdown("**En çok karıştırılan kategori çiftleri**")
-        st.dataframe(pd.DataFrame(m["ayrinti"]["en_cok_karisan"]), hide_index=True, use_container_width=True)
+        st.dataframe(pd.DataFrame(m["ayrinti"]["en_cok_karisan"]), hide_index=True, width="stretch")
         with st.expander("Tüm deney tablosu"):
-            st.dataframe(res, hide_index=True, use_container_width=True)
+            st.dataframe(res, hide_index=True, width="stretch")
 
 # ------------------------------------------------------------------ şartname analizi
 with tab_sartname:
@@ -277,6 +277,6 @@ with tab_sartname:
                 st.markdown(f"- {s}")
             if res.get("benzer_ihaleler"):
                 st.markdown("**Benzer ihaleler**")
-                st.dataframe(pd.DataFrame(res["benzer_ihaleler"]), hide_index=True, use_container_width=True)
+                st.dataframe(pd.DataFrame(res["benzer_ihaleler"]), hide_index=True, width="stretch")
             with st.expander("Ham çıktı (JSON)"):
                 st.json(res["gereksinimler"])
