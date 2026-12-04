@@ -229,17 +229,23 @@ with tab_model:
     else:
         m = json.loads(p.read_text(encoding="utf-8"))
         best = m["en_iyi"]
+        GIRDI = {"baslik": "Yalnız başlık", "konu": "Başlık + konu", "tam": "Başlık + konu + tam metin"}
+        st.markdown(f"**En iyi model (alt kategori):** {best['model']} · girdi: {GIRDI.get(best['girdi'], best['girdi'])} "
+                    f"· {best['sinif']} sınıf, {best['ornek']} örnek")
         c1, c2, c3 = st.columns(3)
-        c1.metric("En iyi model (alt kategori)", best["model"])
-        c2.metric("Macro F1", f"{best['macro_f1']:.3f}")
-        c3.metric("Doğruluk", f"{best['accuracy']:.3f}",
-                  f"çoğunluk tabanı {m['veri']['alt_kategori']['cogunluk_taban_accuracy']:.3f}", delta_color="off")
+        c1.metric("Macro F1", f"{best['macro_f1']:.3f}")
+        c2.metric("Doğruluk", f"{best['accuracy']:.3f}")
+        c3.metric("Çoğunluk sınıfı tabanı", f"{m['veri']['alt_kategori']['cogunluk_taban_accuracy']:.3f}",
+                  help="Her ilana en sık görülen kategoriyi atayan basit tahminin doğruluğu")
         res = pd.DataFrame(m["deneyler"])
+        res["girdi"] = res["girdi"].map(lambda g: GIRDI.get(g, g))
         for hedef, ad in (("alt_kategori", "Alt kategori"), ("ihale_turu", "İhale türü")):
             sub = res[res["hedef"] == hedef]
             fig = px.bar(sub, x="macro_f1", y="model", color="girdi", barmode="group", orientation="h",
                          color_discrete_sequence=SERIES, title=f"{ad} sınıflandırma — Macro F1 (5 katlı CV)",
-                         hover_data=["accuracy", "weighted_f1", "ornek", "sinif"])
+                         hover_data=["accuracy", "weighted_f1", "ornek", "sinif"],
+                         labels={"macro_f1": "Macro F1", "model": "", "girdi": "Girdi", "accuracy": "Doğruluk",
+                                 "weighted_f1": "Ağırlıklı F1", "ornek": "Örnek", "sinif": "Sınıf"})
             st.plotly_chart(fig_style(fig, 380), use_container_width=True)
         st.markdown("**Sınıf bazlı sonuçlar (en iyi model)**")
         st.dataframe(pd.DataFrame(m["ayrinti"]["sinif_bazli"]).sort_values("f1"), hide_index=True,
