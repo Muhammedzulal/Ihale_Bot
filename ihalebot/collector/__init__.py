@@ -30,10 +30,14 @@ def collect(max_pages: int = 10, mode: str = "requests", incremental: bool = Tru
         todo = [a for i, a in uniq.items() if not known or i not in known]
         log.info("%d ilan listelendi, %d tanesi yeni; detaylar çekiliyor…", len(uniq), len(todo))
 
+        fetch_errors = 0
+
         def work(ad):
+            nonlocal fetch_errors
             try:
                 return parse_ad(ad, fetch_detail(backend, str(ad["id"])))
             except Exception as e:  # noqa: BLE001
+                fetch_errors += 1
                 log.warning("Detay hatası %s: %s", ad.get("id"), e)
                 return parse_ad(ad)  # en azından liste bilgisini kaydet
 
@@ -48,9 +52,9 @@ def collect(max_pages: int = 10, mode: str = "requests", incremental: bool = Tru
 
     with db.connect() as conn:
         yeni, guncel = db.upsert_ihaleler(conn, records)
-        db.log_run(conn, "collect", started, len(yeni), guncel, errors, f"mode={mode}, pages={max_pages}")
+        db.log_run(conn, "collect", started, len(yeni), guncel, fetch_errors, f"mode={mode}, pages={max_pages}")
     result = {"islenen": len(records), "yeni": len(yeni), "guncellenen": guncel, "detaysiz": errors,
-              "yeni_idler": yeni}
+              "hata": fetch_errors, "yeni_idler": yeni}
     log.info("Toplama bitti: %s", {k: v for k, v in result.items() if k != "yeni_idler"})
     return result
 

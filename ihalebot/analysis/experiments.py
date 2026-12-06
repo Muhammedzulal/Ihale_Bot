@@ -2,6 +2,7 @@
 anomali/risk dağılımları. Çıktılar `reports/` klasörüne yazılır (metrics.json + PNG grafikler)."""
 from __future__ import annotations
 
+import json
 import logging
 from collections import Counter
 
@@ -87,6 +88,42 @@ def plot_daily(conn, path) -> None:
     plt.close(fig)
 
 
+def plot_requirement_benchmark(val: dict, path) -> None:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+    rows = val.get("alan_bazli") or []
+    if not rows:
+        return
+    v1_map = val.get("v1_f1") or {}
+    labels = [r["ad"] for r in rows]
+    v2_vals = [r["f1"] for r in rows]
+    fig, ax = plt.subplots(figsize=(9, 0.42 * len(rows) + 1.4), dpi=150)
+    y = np.arange(len(rows))
+    if v1_map:
+        v1_vals = [v1_map.get(r["alan"], r["f1"]) for r in rows]
+        h = 0.36
+        ax.barh(y - h / 2, v1_vals, height=h - 0.03, color="#b8c4d0", label="İlk kural seti (v1)")
+        ax.barh(y + h / 2, v2_vals, height=h - 0.03, color=SERIES[0], label="İyileştirilmiş kural seti (v2)")
+        for p, v in zip(y + h / 2, v2_vals):
+            ax.text(v + 0.008, p, f"{v:.3f}", va="center", fontsize=8, color=TEXT2)
+        ax.legend(frameon=False, fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=2, labelcolor=TEXT2)
+    else:
+        ax.barh(y, v2_vals, height=0.55, color=SERIES[0])
+        for p, v in zip(y, v2_vals):
+            ax.text(v + 0.008, p, f"{v:.3f}", va="center", fontsize=8, color=TEXT2)
+    ax.set_yticks(y, labels, color=TEXT)
+    ax.invert_yaxis()
+    ax.set_xlim(0, 1.08)
+    ax.set_xlabel("F1 skoru (elle etiketlenmiş 100 ihale doğrulama seti)", color=TEXT2, fontsize=9)
+    ax.set_title("Gereksinim çıkarımı alan bazlı doğruluk (100 ilan)", loc="left", color=TEXT, fontsize=11)
+    _style(ax)
+    fig.tight_layout()
+    fig.savefig(path)
+    plt.close(fig)
+
+
 def run_experiments(folds: int = 5) -> dict:
     with db.connect() as conn:
         records = db.all_ihaleler(conn)
@@ -113,11 +150,32 @@ def run_experiments(folds: int = 5) -> dict:
             cov[k] += int(q[k])
         cov["is_deneyim_orani_bulundu"] += int(q["is_deneyim_orani"] is not None)
     oranlar = Counter(q["is_deneyim_orani"] for q in reqs if q["is_deneyim_orani"])
+    dik = [r for r in records if r.get("ihale_usulu") and "2886" in r["ihale_usulu"]]
+    dik_reqs = [req_mod.extract(r.get("metin") or "") for r in dik]
     results["gereksinim"] = {
         "kik_ilan": len(kik),
         "kapsam": {k: {"adet": v, "oran": round(v / len(kik), 3)} for k, v in cov.most_common()},
         "is_deneyim_orani_dagilimi": dict(sorted(oranlar.items())),
+        "dik_2886": {
+            "ilan": len(dik),
+            "muhammen_bedel_bulundu": sum(1 for q in dik_reqs if q["muhammen_bedel"] is not None),
+            "gecici_teminat_bulundu": sum(1 for q in dik_reqs if q["gecici_teminat"] is not None),
+        },
     }
+    bench_file = config.DATA_DIR / "ornek" / "gereksinim_etiketli_100.json"
+    if bench_file.exists():
+        bench_data = json.loads(bench_file.read_text(encoding="utf-8"))
+        texts_by_id = {r["id"]: (r.get("metin") or "") for r in records}
+        val = req_mod.evaluate_benchmark(bench_data, texts_by_id)
+        val["v1_f1"] = {
+            "sadece_yerli": 0.993, "is_deneyim_belgesi": 1.0, "is_deneyim_orani": 1.0,
+            "numune": 0.933, "kismi_teklif_verilebilir": 0.0, "fiyat_disi_unsur": 0.0,
+            "mali_yeterlik": 0.800, "tse_standart": 0.667, "marka_ifadesi": 0.571,
+            "muhammen_bedel": 0.421, "gecici_teminat": 0.316,
+        }
+        val["v1_macro_f1"] = round(sum(val["v1_f1"].values()) / len(val["v1_f1"]), 4)
+        results["gereksinim"]["dogrulama_100"] = val
+        plot_requirement_benchmark(val, config.REPORT_DIR / "gereksinim_dogruluk.png")
 
     an = [a for a in analiz.values()]
     results["anomali"] = {

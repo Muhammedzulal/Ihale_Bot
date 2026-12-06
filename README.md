@@ -49,6 +49,8 @@ Diğer komutlar:
 | `python -m ihalebot run` | collect + analyze + yeni ilanlar için bildirim |
 | `python -m ihalebot schedule --hours 6` | APScheduler ile 6 saatte bir `run` |
 | `python -m ihalebot notify --dry-run` | Gönderilecek bildirimleri önizle |
+| `python -m ihalebot notify --check-bot` | Telegram bot bağlantısını ve `chat_id` bilgisini sorgula |
+| `python -m ihalebot notify --test` | Tek mesajlık canlı Telegram / e-posta demo bildirimi gönder |
 | `python -m ihalebot sartname dosya.pdf` | PDF/DOCX şartnameden gereksinim çıkarımı + benzer ihaleler |
 | `python -m ihalebot stats` | Veri tabanı özeti |
 | `pytest` | Testler |
@@ -75,6 +77,8 @@ dashboard/app.py            Streamlit paneli
 config/bildirim_kurallari.json   bildirim kriterleri
 tools/browser_export.js     tarayıcı konsolundan veri dışa aktarma (son çare yedek)
 docs/ARGE_RAPORU.md         Ar-Ge raporu
+docs/MODUL_VE_SUNUM_REHBERI.md  ekip için modül çalışma ve sunum/demo rehberi
+data/ornek/gereksinim_etiketli_100.json  elle etiketlenmiş 100 ilanlık doğrulama seti
 ```
 
 ## Veri kaynağı
@@ -100,6 +104,9 @@ elde edilen şartname PDF/DOCX dosyaları `sartname` komutu veya panelden yükle
 | `GET /model/metrikler` | deney sonuçları |
 | `POST /sartname/analiz` | dosya yükleyerek şartname analizi |
 | `POST /gorevler/calistir` | toplama+analiz+bildirim işini arka planda başlatır |
+| `GET /bildirimler/kurallar` | tanımlı bildirim kuralları ve kanal hazırlık durumu |
+| `GET /bildirimler/onizleme` | kurallarla eşleşen aktif ihalelerin bildirim önizlemesi |
+| `POST /bildirimler/test` | tek mesajlık canlı test bildirimi gönderir |
 
 ## Bildirimler
 

@@ -82,3 +82,72 @@ def test_risk_skoru():
     req = {"is_deneyim_orani": 80, "belgeler": [{"kod": "numune"}], "mali_yeterlik_istenmiyor": True}
     r = risk_score(rec, req, None)
     assert r["risk_skoru"] == 55 and r["risk_seviye"] == "Yüksek"
+
+
+def test_gereksinim_uc_durumlar_v2():
+    from ihalebot.analysis.requirements import extract
+    # EKAP şablonundaki 'kısmı teklif', 'yeterliliğe' ve 'TÜRKAK Akreditasyon Markası' yanlış pozitifi
+    metin = (
+        "4.1. ... ile fiyat dışı unsurlara ilişkin bilgi ve belgelere aşağıda yer verilmiştir\n"
+        "4.2. Ekonomik ve mali yeterliliğe ilişkin belge veya kriterler belirtilmemiştir.\n"
+        "4.3.1. Numune sunulması ve demonstrasyon yapılması istenmektedir.\n"
+        "4.3.2. TÜRKAK Akreditasyon Markası taşıyan belge ve sertifikalar... TS 7808\n"
+        "5- Ekonomik açıdan en avantajlı teklif sadece fiyat esasına göre belirlenecektir.\n"
+        "10- Bu ihalede, kısmı teklif verilebilir."
+    )
+    req = extract(metin)
+    kodlar = {b["kod"] for b in req["belgeler"]}
+    assert req["kismi_teklif_verilebilir"] is True
+    assert req["mali_yeterlik_istenmiyor"] is True
+    assert req["marka_ifadesi"] is False
+    assert req["fiyat_disi_unsur"] is False
+    assert "numune" in kodlar and "tse" in kodlar
+
+    # Gerçek fiyat dışı unsur + 2886 çok satırlı tablo çıkarımı (FIX[1])
+    req_fdu = extract("5- Ekonomik açıdan en avantajlı teklif fiyatla birlikte fiyat dışındaki unsurlar da dikkate alınarak belirlenecektir.")
+    assert req_fdu["fiyat_disi_unsur"] is True
+
+    req_tablo = extract(FIX[1]["detail"]["text"])
+    assert req_tablo["muhammen_bedel"] == pytest.approx(2360000.0)
+    assert req_tablo["gecici_teminat"] == pytest.approx(70800.0)
+
+
+def test_etiketli_100_dogrulama_seti():
+    from ihalebot.analysis.requirements import evaluate_benchmark
+    bench_path = Path(__file__).resolve().parent.parent / "data" / "ornek" / "gereksinim_etiketli_100.json"
+    data = json.loads(bench_path.read_text(encoding="utf-8"))
+    assert len(data) == 100
+    # Küçük alt küme üzerinde şema ve metrik hesabı kontrolü
+    res = evaluate_benchmark(data[:5], {d["id"]: "" for d in data[:5]})
+    assert res["ilan_sayisi"] == 5 and res["alan_sayisi"] == 11
+
+
+def test_bildirim_limit_ve_api(tmp_db, monkeypatch):
+    from fastapi.testclient import TestClient
+    from api.main import app
+    from ihalebot import db
+    from ihalebot.collector.parser import parse_ad
+    from ihalebot.notify import notify
+
+    recs = []
+    for idx in range(3):
+        r = parse_ad(FIX[0]["ad"], FIX[0]["detail"])
+        r["id"] = f"test_{idx}"
+        r["baslik"] = f"Yazılım ve bilgisayar alımı {idx}"
+        r["ihale_tarihi"] = "2999-01-01 10:00"
+        recs.append(r)
+    with db.connect() as conn:
+        db.upsert_ihaleler(conn, recs)
+
+    gonderilen_mesajlar = []
+    monkeypatch.setattr("ihalebot.notify.send_telegram", lambda txt, chat_id=None: gonderilen_mesajlar.append(txt))
+    out = notify(limit=2)
+    assert out["gonderilen"] == 2 and len(gonderilen_mesajlar) == 2
+
+    client = TestClient(app)
+    assert client.get("/saglik").json()["kayit"] == 3
+    assert client.get("/ihaleler?q=bilgisayar").json()["toplam"] == 3
+    assert client.get("/bildirimler/kurallar").status_code == 200
+    assert client.get("/bildirimler/onizleme?limit=2").status_code == 200
+    r_sart = client.post("/sartname/analiz", files={"dosya": ("ornek.txt", FIX[0]["detail"]["text"].encode("utf-8"), "text/plain")})
+    assert r_sart.status_code == 200 and r_sart.json()["gereksinimler"]["is_deneyim_orani"] == 30

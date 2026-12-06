@@ -9,7 +9,7 @@
       "accuracy": 0.8911,
       "macro_f1": 0.8843,
       "weighted_f1": 0.8912,
-      "sure_sn": 0.3
+      "sure_sn": 0.4
     },
     {
       "hedef": "ihale_turu",
@@ -31,7 +31,7 @@
       "accuracy": 0.9108,
       "macro_f1": 0.9056,
       "weighted_f1": 0.9103,
-      "sure_sn": 0.4
+      "sure_sn": 0.5
     },
     {
       "hedef": "ihale_turu",
@@ -42,7 +42,7 @@
       "accuracy": 0.9275,
       "macro_f1": 0.9226,
       "weighted_f1": 0.9271,
-      "sure_sn": 0.8
+      "sure_sn": 1.1
     },
     {
       "hedef": "ihale_turu",
@@ -53,7 +53,7 @@
       "accuracy": 0.9198,
       "macro_f1": 0.9141,
       "weighted_f1": 0.92,
-      "sure_sn": 0.6
+      "sure_sn": 0.9
     },
     {
       "hedef": "ihale_turu",
@@ -64,7 +64,7 @@
       "accuracy": 0.9395,
       "macro_f1": 0.933,
       "weighted_f1": 0.9393,
-      "sure_sn": 2.6
+      "sure_sn": 2.7
     },
     {
       "hedef": "ihale_turu",
@@ -75,7 +75,7 @@
       "accuracy": 0.9434,
       "macro_f1": 0.9397,
       "weighted_f1": 0.9433,
-      "sure_sn": 1.2
+      "sure_sn": 1.0
     },
     {
       "hedef": "ihale_turu",
@@ -86,7 +86,7 @@
       "accuracy": 0.9459,
       "macro_f1": 0.9397,
       "weighted_f1": 0.9458,
-      "sure_sn": 6.3
+      "sure_sn": 5.3
     },
     {
       "hedef": "ihale_turu",
@@ -97,7 +97,7 @@
       "accuracy": 0.9327,
       "macro_f1": 0.8977,
       "weighted_f1": 0.9334,
-      "sure_sn": 10.2
+      "sure_sn": 8.1
     },
     {
       "hedef": "ihale_turu",
@@ -108,7 +108,7 @@
       "accuracy": 0.9676,
       "macro_f1": 0.9568,
       "weighted_f1": 0.9676,
-      "sure_sn": 14.5
+      "sure_sn": 15.9
     },
     {
       "hedef": "ihale_turu",
@@ -119,7 +119,7 @@
       "accuracy": 0.9671,
       "macro_f1": 0.9549,
       "weighted_f1": 0.9671,
-      "sure_sn": 8.4
+      "sure_sn": 9.1
     },
     {
       "hedef": "ihale_turu",
@@ -130,7 +130,7 @@
       "accuracy": 0.9684,
       "macro_f1": 0.9586,
       "weighted_f1": 0.9683,
-      "sure_sn": 63.2
+      "sure_sn": 54.8
     },
     {
       "hedef": "alt_kategori",
@@ -163,7 +163,7 @@
       "accuracy": 0.7704,
       "macro_f1": 0.6905,
       "weighted_f1": 0.7631,
-      "sure_sn": 1.0
+      "sure_sn": 0.9
     },
     {
       "hedef": "alt_kategori",
@@ -174,7 +174,7 @@
       "accuracy": 0.785,
       "macro_f1": 0.7042,
       "weighted_f1": 0.7756,
-      "sure_sn": 1.3
+      "sure_sn": 1.5
     },
     {
       "hedef": "alt_kategori",
@@ -185,7 +185,7 @@
       "accuracy": 0.7812,
       "macro_f1": 0.6937,
       "weighted_f1": 0.7651,
-      "sure_sn": 0.5
+      "sure_sn": 0.6
     },
     {
       "hedef": "alt_kategori",
@@ -196,7 +196,7 @@
       "accuracy": 0.8102,
       "macro_f1": 0.7512,
       "weighted_f1": 0.8064,
-      "sure_sn": 8.1
+      "sure_sn": 10.4
     },
     {
       "hedef": "alt_kategori",
@@ -207,7 +207,7 @@
       "accuracy": 0.8081,
       "macro_f1": 0.7414,
       "weighted_f1": 0.8029,
-      "sure_sn": 1.2
+      "sure_sn": 2.0
     },
     {
       "hedef": "alt_kategori",
@@ -218,7 +218,7 @@
       "accuracy": 0.8189,
       "macro_f1": 0.7567,
       "weighted_f1": 0.8136,
-      "sure_sn": 5.4
+      "sure_sn": 5.9
     },
     {
       "hedef": "alt_kategori",
@@ -229,7 +229,7 @@
       "accuracy": 0.7071,
       "macro_f1": 0.5825,
       "weighted_f1": 0.6788,
-      "sure_sn": 6.6
+      "sure_sn": 5.6
     },
     {
       "hedef": "alt_kategori",
@@ -240,7 +240,7 @@
       "accuracy": 0.7903,
       "macro_f1": 0.6941,
       "weighted_f1": 0.7809,
-      "sure_sn": 57.0
+      "sure_sn": 56.3
     },
     {
       "hedef": "alt_kategori",
@@ -251,7 +251,7 @@
       "accuracy": 0.8039,
       "macro_f1": 0.726,
       "weighted_f1": 0.7962,
-      "sure_sn": 11.1
+      "sure_sn": 11.6
     },
     {
       "hedef": "alt_kategori",
@@ -262,7 +262,7 @@
       "accuracy": 0.8123,
       "macro_f1": 0.7418,
       "weighted_f1": 0.8056,
-      "sure_sn": 79.7
+      "sure_sn": 70.0
     }
   ],
   "veri": {
@@ -286,7 +286,7 @@
     "accuracy": 0.8189,
     "macro_f1": 0.7567,
     "weighted_f1": 0.8136,
-    "sure_sn": 5.4
+    "sure_sn": 5.9
   },
   "ayrinti": {
     "hedef": "alt_kategori",
@@ -3514,13 +3514,21 @@
         "adet": 1303,
         "oran": 0.388
       },
+      "kismi_teklif_verilebilir": {
+        "adet": 589,
+        "oran": 0.176
+      },
       "Numune": {
-        "adet": 337,
-        "oran": 0.1
+        "adet": 381,
+        "oran": 0.114
       },
       "Yetkili satıcı / servis belgesi": {
         "adet": 259,
         "oran": 0.077
+      },
+      "TSE / Türk Standartları belgesi": {
+        "adet": 252,
+        "oran": 0.075
       },
       "Bilanço": {
         "adet": 239,
@@ -3534,25 +3542,25 @@
         "adet": 196,
         "oran": 0.058
       },
-      "marka_ifadesi": {
-        "adet": 187,
-        "oran": 0.056
-      },
       "Üretim izin / ruhsat": {
         "adet": 187,
         "oran": 0.056
-      },
-      "TSE / Türk Standartları belgesi": {
-        "adet": 184,
-        "oran": 0.055
       },
       "Sanayi sicil belgesi": {
         "adet": 160,
         "oran": 0.048
       },
+      "fiyat_disi_unsur": {
+        "adet": 145,
+        "oran": 0.043
+      },
       "Kapasite raporu": {
         "adet": 106,
         "oran": 0.032
+      },
+      "marka_ifadesi": {
+        "adet": 69,
+        "oran": 0.021
       },
       "CE uygunluk": {
         "adet": 51,
@@ -3561,10 +3569,6 @@
       "ISO 9001 Kalite Yönetim": {
         "adet": 45,
         "oran": 0.013
-      },
-      "fiyat_disi_unsur": {
-        "adet": 25,
-        "oran": 0.007
       },
       "Oda kayıt belgesi": {
         "adet": 21,
@@ -3590,8 +3594,8 @@
         "adet": 6,
         "oran": 0.002
       },
-      "kismi_teklif_verilebilir": {
-        "adet": 3,
+      "ISO 22000 Gıda Güvenliği": {
+        "adet": 4,
         "oran": 0.001
       }
     },
@@ -3611,17 +3615,189 @@
       "90": 20,
       "95": 3,
       "100": 57
+    },
+    "dik_2886": {
+      "ilan": 353,
+      "muhammen_bedel_bulundu": 282,
+      "gecici_teminat_bulundu": 292
+    },
+    "dogrulama_100": {
+      "ilan_sayisi": 100,
+      "alan_sayisi": 11,
+      "macro_precision": 0.9879,
+      "macro_recall": 0.9879,
+      "macro_f1": 0.9879,
+      "micro_f1": 0.9917,
+      "alan_bazli": [
+        {
+          "alan": "sadece_yerli",
+          "ad": "Sadece yerli istekli",
+          "destek": 68,
+          "tp": 68,
+          "fp": 0,
+          "fn": 0,
+          "tn": 32,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "accuracy": 1.0
+        },
+        {
+          "alan": "is_deneyim_belgesi",
+          "ad": "İş deneyim belgesi",
+          "destek": 50,
+          "tp": 50,
+          "fp": 0,
+          "fn": 0,
+          "tn": 50,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "accuracy": 1.0
+        },
+        {
+          "alan": "is_deneyim_orani",
+          "ad": "İş deneyimi oranı (%)",
+          "destek": 49,
+          "tp": 49,
+          "fp": 0,
+          "fn": 0,
+          "tn": 51,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "accuracy": 1.0
+        },
+        {
+          "alan": "numune",
+          "ad": "Numune şartı",
+          "destek": 8,
+          "tp": 8,
+          "fp": 0,
+          "fn": 0,
+          "tn": 92,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "accuracy": 1.0
+        },
+        {
+          "alan": "kismi_teklif_verilebilir",
+          "ad": "Kısmi teklif verilebilir",
+          "destek": 17,
+          "tp": 17,
+          "fp": 0,
+          "fn": 0,
+          "tn": 83,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "accuracy": 1.0
+        },
+        {
+          "alan": "fiyat_disi_unsur",
+          "ad": "Fiyat dışı unsur",
+          "destek": 3,
+          "tp": 3,
+          "fp": 0,
+          "fn": 0,
+          "tn": 97,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "accuracy": 1.0
+        },
+        {
+          "alan": "mali_yeterlik",
+          "ad": "Ekonomik/mali yeterlik",
+          "destek": 3,
+          "tp": 3,
+          "fp": 0,
+          "fn": 0,
+          "tn": 97,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "accuracy": 1.0
+        },
+        {
+          "alan": "tse_standart",
+          "ad": "TSE / standart belgesi",
+          "destek": 8,
+          "tp": 8,
+          "fp": 0,
+          "fn": 0,
+          "tn": 92,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "accuracy": 1.0
+        },
+        {
+          "alan": "marka_ifadesi",
+          "ad": "Marka ifadesi",
+          "destek": 4,
+          "tp": 4,
+          "fp": 0,
+          "fn": 0,
+          "tn": 96,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "accuracy": 1.0
+        },
+        {
+          "alan": "muhammen_bedel",
+          "ad": "Muhammen/tahmini bedel (2886)",
+          "destek": 15,
+          "tp": 14,
+          "fp": 1,
+          "fn": 1,
+          "tn": 85,
+          "precision": 0.9333,
+          "recall": 0.9333,
+          "f1": 0.9333,
+          "accuracy": 0.99
+        },
+        {
+          "alan": "gecici_teminat",
+          "ad": "Geçici teminat tutarı (2886)",
+          "destek": 15,
+          "tp": 14,
+          "fp": 1,
+          "fn": 1,
+          "tn": 85,
+          "precision": 0.9333,
+          "recall": 0.9333,
+          "f1": 0.9333,
+          "accuracy": 0.99
+        }
+      ],
+      "v1_f1": {
+        "sadece_yerli": 0.993,
+        "is_deneyim_belgesi": 1.0,
+        "is_deneyim_orani": 1.0,
+        "numune": 0.933,
+        "kismi_teklif_verilebilir": 0.0,
+        "fiyat_disi_unsur": 0.0,
+        "mali_yeterlik": 0.8,
+        "tse_standart": 0.667,
+        "marka_ifadesi": 0.571,
+        "muhammen_bedel": 0.421,
+        "gecici_teminat": 0.316
+      },
+      "v1_macro_f1": 0.6092
     }
   },
   "anomali": {
     "incelenen_kik": 3356,
-    "anomali": 191,
+    "anomali": 192,
     "ek_duyuru_haric": 53
   },
   "risk": {
-    "Orta": 593,
-    "Düşük": 3400,
-    "Yüksek": 40
+    "Orta": 609,
+    "Düşük": 3363,
+    "Yüksek": 61
   },
   "veri_ozeti": {
     "toplam": 4033,

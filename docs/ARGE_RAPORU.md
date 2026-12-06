@@ -42,13 +42,13 @@ aynı istekleri gerçek bir Chromium oturumunun içinden yapan Playwright modu k
 
 ## 3. Yöntemler
 
-### 3.1 Gereksinim çıkarımı (kural tabanlı NLP)
+### 3.1 Gereksinim çıkarımı (kural tabanlı NLP) ve 100 ilan doğrulaması
 
 KİK standart ilan formundaki yeterlik maddeleri (4.x) düzenli ifadeler ve anahtar kelime sözlükleri ile
-yapılandırılmış alanlara dönüştürülür: iş deneyimi oranı, 22 belge türü (ISO 9001/14001/45001/27001, TSE, CE,
-yetki belgesi, kapasite raporu, bilanço, iş hacmi…), numune, yerli istekli sınırlaması, fiyat dışı unsur,
-kısmi teklif, marka ifadesi, 2886 ilanlarında muhammen bedel ve geçici teminat. Aynı modül PDF/DOCX
-şartnamelere de uygulanır (`sartname` komutu ve panel).
+yapılandırılmış alanlara dönüştürülür: iş deneyimi oranı, 23 belge türü (ISO 9001/14001/45001/27001/22000, TSE/HYB,
+CE, yetki belgesi, kapasite raporu, bilanço, iş hacmi…), numune, yerli istekli sınırlaması, fiyat dışı unsur,
+kısmi teklif, marka ifadesi, 2886 ilanlarında ise hem düz metin hem çok sütunlu tablo düzeninden muhammen bedel ve
+geçici teminat. Aynı modül PDF/DOCX şartnamelere de uygulanır (`sartname` komutu ve panel).
 
 3.356 KİK ilanında bulunma oranları:
 
@@ -58,14 +58,30 @@ kısmi teklif, marka ifadesi, 2886 ilanlarında muhammen bedel ve geçici temina
 | İş deneyimi belgesi (oranı çıkarılabilen) | %58,1 |
 | Yerli malı belgesi | %46,0 |
 | Yetki / faaliyet belgesi | %38,8 |
-| Numune | %10,0 |
+| Kısmi teklif verilebilir | %17,6 |
+| Numune | %11,4 |
 | Yetkili satıcı / servis belgesi | %7,7 |
+| TSE / Hizmet Yeterlilik belgesi | %7,5 |
 | Bilanço / iş hacmi (mali yeterlik) | %7,1 / %6,9 |
-| Marka ifadesi | %5,6 |
-| TSE belgesi | %5,5 |
+| Fiyat dışı unsur | %4,3 |
+| Marka ifadesi | %2,1 |
 
 İş deneyimi oranı dağılımı belirgin biçimde %25 (759 ilan) ve %50 (345) değerlerinde yoğunlaşıyor;
-%80 ve üzeri oran isteyen 222 ilan, katılım zorluğu skorunda ağırlıklandırılmıştır.
+%80 ve üzeri oran isteyen 222 ilan, katılım zorluğu skorunda ağırlıklandırılmıştır. 353 adet 2886 DİK ilanının
+282'sinde (%79,9) muhammen/tahmini bedel, 292'sinde (%82,7) geçici teminat tutarı çıkarılabilmiştir.
+
+**Elle etiketlenmiş 100 ilan doğrulaması (`data/ornek/gereksinim_etiketli_100.json`):** İhale türlerine göre
+tabakalı seçilen 100 ilan (38 Mal, 30 Hizmet, 17 Yapım KİK + 15 DİK 2886; `seed=42`) tek tek okunarak 11 alan için
+referans etiketler oluşturulmuştur. İlk kural setinin (v1) hata analizi önemli şablon bulguları ortaya koymuştur:
+
+* EKAP standart şablonunda yazım farkı olarak *"kısmi"* yerine **`"kısmı teklif verilebilir"`** yazıldığı için v1'de kısmi teklif duyarlılığı %0 kalmaktaydı.
+* Madde 5'te **`"fiyat dışındaki unsurlar"`** ibaresi kullanılırken Madde 4.1 şablon başlığında sabit olarak *"fiyat dışı unsurlara ilişkin"* geçtiğinden, Madde 5 `sadece fiyat esasına göre` kontrolü eklenmiştir.
+* Kalite maddesindeki standart akreditasyon paragrafında geçen **`"TÜRKAK Akreditasyon Markası"`** ifadesinin yanlışlıkla teknik şartnamede marka belirtme (`marka_ifadesi`) sayılması önlenmiştir.
+* 2886 DİK ilanlarında tablo başlıkları ve yasal teminat oranı bağıntısı (`%3` ve `%10–%30`) kullanılarak çok sütunlu tablolardan bedel çıkarımı eklenmiştir.
+
+Bu iyileştirmelerle (v2) 100 ilanlık doğrulama setinde 11 alanın **Macro-F1 skoru 0,609'dan 0,988'e** (Micro-F1: **0,992**) yükselmiştir:
+
+![Gereksinim çıkarımı doğruluk karşılaştırması](../reports/gereksinim_dogruluk.png)
 
 ### 3.2 Metin sınıflandırma
 
@@ -114,8 +130,8 @@ Kapsam: 3.356 KİK ilanı (düzeltme ve iptal duyuruları hariç). Her ihale tü
 * **Kural tabanlı:** 7 günden kısa ilan süresi; metinde marka ifadesi (4734/12 gereği teknik şartnamede kural
   olarak marka belirtilemez); **olası ihale bölme** (aynı idarenin, aynı türde, ≥0,8 benzerlikte en az 2 ilanı daha).
 
-Sonuç: **191 ilan (%5,7)** anomali olarak işaretlendi; 17'si olası ihale bölme örüntüsü taşıyor. En sık
-gerekçeler olağandışı yüksek belge sayısı (74), olağandışı uzun ilan metni (68) ve türünde nadir görülen
+Sonuç: **192 ilan (%5,7)** anomali olarak işaretlendi; 17'si olası ihale bölme örüntüsü taşıyor. En sık
+gerekçeler olağandışı yüksek belge sayısı, olağandışı uzun ilan metni ve türünde nadir görülen
 şartlardır (numune, mali yeterlik vb.).
 
 > Anomali işareti bir usulsüzlük tespiti değildir; insan incelemesi için önceliklendirme sinyalidir.
@@ -127,7 +143,7 @@ gerekçeler olağandışı yüksek belge sayısı (74), olağandışı uzun ilan
 Firma bakış açısıyla 0-100 arası açıklanabilir bir skor: kısa teklif hazırlama süresi (<10 gün +20, <15 gün +10),
 iş deneyimi oranı (≥%80 +25, ≥%50 +15), numune (+10), ek belge sayısı (belge başına +5, en fazla +20),
 mali yeterlik (+10), fiyat dışı unsur (+10), marka ifadesi (+5), anomali (+15). Her puanın gerekçesi
-kullanıcıya gösterilir. Dağılım: **Düşük 3.400 · Orta 593 · Yüksek 40.**
+kullanıcıya gösterilir. Dağılım: **Düşük 3.363 · Orta 609 · Yüksek 61.**
 
 ## 4. Sistem
 
@@ -146,14 +162,13 @@ Bir tam çevrim (4.033 ilan) analizi yaklaşık 10 saniye, tüm deney düzeneği
 
 * **Fiyat tahmini yapılamadı.** ilan.gov.tr, KİK ilanlarında yaklaşık maliyeti yayımlamıyor (4.033 ilanın
   hiçbirinde `attrEstimatedPrice` dolu değil); ihale sonuç bedelleri de bu kaynakta yok. Muhammen bedel
-  yalnızca 2886 sayılı satış/kira ilanlarında metinden çıkarılabiliyor (71 ilan). Fiyat ve rekabet (teklif sayısı)
+  yalnızca 2886 sayılı satış/kira ilanlarında metinden/tablodan çıkarılabiliyor (353 ilanın 282'sinde, %79,9). Fiyat ve rekabet (teklif sayısı)
   modelleri için EKAP sonuç ilanları gerekiyor.
 * **Şartnamelerin kendisi** EKAP'ta, oturum açmayı gerektiriyor. Sistem ilan metnindeki yeterlik bölümünü
   analiz ediyor; tam şartname için dosyanın kullanıcı tarafından yüklenmesi gerekiyor.
 * **Zaman serisi kısa.** Site yalnızca yayındaki ilanları sunduğu için veri seti ilk çekimde ~4 haftalık.
   Zamanlayıcı çalıştıkça geçmiş birikecek.
-* **Anomali ve gereksinim çıkarımı için etiketli test seti yok;** kural tabanlı çıkarım için 100 ilanlık
-  elle etiketlenmiş bir doğrulama seti hazırlanması bir sonraki adım olarak önerilir.
+* **Anomali tespiti için etiketli referans seti yok.** Gereksinim çıkarımı 100 ilanlık elle etiketlenmiş setle doğrulanmış olsa da (Macro-F1: 0,988), resmi bir "usulsüz / iptal gerekçeli ihale" etiket seti bulunmadığından anomali modülü denetimsiz önceliklendirme düzeyindedir.
 
 ## 6. Gelecek çalışmalar
 

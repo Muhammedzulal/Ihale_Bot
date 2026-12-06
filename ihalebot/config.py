@@ -11,7 +11,7 @@ REPORT_DIR = ROOT / "reports"
 CONFIG_DIR = ROOT / "config"
 
 
-def _load_dotenv() -> None:
+def _load_dotenv(override: bool = False) -> None:
     """python-dotenv bağımlılığı olmadan basit .env okuyucu."""
     env_file = ROOT / ".env"
     if not env_file.exists():
@@ -21,7 +21,9 @@ def _load_dotenv() -> None:
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, _, value = line.partition("=")
-        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+        k, v = key.strip(), value.strip().strip('"').strip("'")
+        if override or not os.environ.get(k):
+            os.environ[k] = v
 
 
 _load_dotenv()
@@ -45,6 +47,19 @@ SMTP_USER = os.environ.get("SMTP_USER", "")
 SMTP_PASS = os.environ.get("SMTP_PASS", "")
 MAIL_TO = os.environ.get("MAIL_TO", "")
 NOTIFY_RULES_FILE = CONFIG_DIR / "bildirim_kurallari.json"
+
+
+def reload_env() -> None:
+    """Çalışma sırasında güncellenen .env bildirim ayarlarını yeniden yükler."""
+    global TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, MAIL_TO
+    _load_dotenv(override=True)
+    TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
+    SMTP_HOST = os.environ.get("SMTP_HOST", "")
+    SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
+    SMTP_USER = os.environ.get("SMTP_USER", "")
+    SMTP_PASS = os.environ.get("SMTP_PASS", "")
+    MAIL_TO = os.environ.get("MAIL_TO", "")
 
 for _d in (DATA_DIR, MODEL_DIR, REPORT_DIR):
     _d.mkdir(parents=True, exist_ok=True)

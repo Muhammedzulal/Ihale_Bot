@@ -173,5 +173,7 @@ def parse_ad(ad: dict, detail: dict | None = None) -> dict:
         "yaklasik_maliyet": _to_float(detail.get("attrEstimatedPrice")),
         "teminat": _to_float(detail.get("attrAssurancePrice")),
         "goruntulenme": detail.get("hitCount"),
-        "dosyalar": detail.get("files") or [],
+        "dosyalar": detail.get("files") or [
+            p.get("mega") or p.get("normal") for p in (detail.get("photos") or []) if isinstance(p, dict)
+        ],
     }

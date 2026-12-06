@@ -121,3 +121,32 @@ def calistir(background: BackgroundTasks, sayfa: int = Query(5, ge=1, le=100)):
     from ihalebot.__main__ import run_once
     background.add_task(run_once, sayfa)
     return {"durum": "başlatıldı", "sayfa": sayfa}
+
+
+@app.get("/bildirimler/kurallar", tags=["bildirimler"])
+def bildirim_kurallari():
+    from ihalebot.notify import load_rules
+    config.reload_env()
+    with db.connect() as conn:
+        gonderilen = conn.execute("SELECT COUNT(*) FROM bildirimler").fetchone()[0]
+    return {
+        "kurallar": load_rules(),
+        "telegram_hazir": bool(config.TELEGRAM_BOT_TOKEN and config.TELEGRAM_CHAT_ID),
+        "email_hazir": bool(config.SMTP_HOST and config.MAIL_TO),
+        "toplam_gonderilen": gonderilen,
+    }
+
+
+@app.get("/bildirimler/onizleme", tags=["bildirimler"])
+def bildirim_onizleme(limit: int = Query(10, ge=1, le=100)):
+    from ihalebot.notify import notify
+    return notify(dry_run=True, limit=limit)
+
+
+@app.post("/bildirimler/test", tags=["bildirimler"])
+def bildirim_test(kanal: str = Query("telegram", pattern="^(telegram|email)$")):
+    from ihalebot.notify import send_test_notification
+    try:
+        return send_test_notification(kanal=kanal)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, str(e))

@@ -49,11 +49,19 @@ def cmd_experiment(a):
 
 
 def cmd_notify(a):
-    from .notify import notify
-    r = notify(dry_run=a.dry_run)
+    from .notify import discover_telegram_chat_id, notify, send_test_notification
+    if a.check_bot:
+        _print(discover_telegram_chat_id())
+        return
+    if a.test:
+        _print(send_test_notification(kanal=a.kanal))
+        return
+    r = notify(dry_run=a.dry_run, limit=a.limit)
     if a.dry_run:
         for p in r.pop("onizleme", [])[: a.limit]:
             print(f"--- [{p['kanal']}] {p['kural']}\n{p['mesaj']}\n")
+    else:
+        r.pop("onizleme", None)
     _print(r)
 
 
@@ -131,9 +139,12 @@ def main(argv=None):
     s.add_argument("--folds", type=int, default=5)
     s.set_defaults(func=cmd_experiment)
 
-    s = sub.add_parser("notify", help="bildirim gönder")
-    s.add_argument("--dry-run", action="store_true")
-    s.add_argument("--limit", type=int, default=5)
+    s = sub.add_parser("notify", help="bildirim gönder veya test et")
+    s.add_argument("--dry-run", action="store_true", help="göndermeden eşleşen bildirimleri önizle")
+    s.add_argument("--limit", type=int, default=5, help="tek seferde gönderilecek/önizlenecek en fazla bildirim")
+    s.add_argument("--test", action="store_true", help="tek mesajlık canlı demo/test bildirimi gönder")
+    s.add_argument("--kanal", choices=["telegram", "email"], default="telegram", help="--test için kanal")
+    s.add_argument("--check-bot", action="store_true", help="Telegram bot bağlantısını ve chat_id bilgisini sorgula")
     s.set_defaults(func=cmd_notify)
 
     for name, fn, h in (("run", cmd_run, "collect + analyze + notify"), ("schedule", cmd_schedule, "periyodik çalıştır")):

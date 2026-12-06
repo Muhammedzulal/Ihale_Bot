@@ -90,8 +90,8 @@ if aktif:
 if anomali:
     f = f[f["anomali_mi"] == 1]
 
-tab_genel, tab_liste, tab_analiz, tab_model, tab_sartname = st.tabs(
-    ["📊 Genel bakış", "📋 İhaleler", "⚠️ Risk & anomali", "🧪 Model performansı", "📄 Şartname analizi"])
+tab_genel, tab_liste, tab_analiz, tab_model, tab_sartname, tab_bildirim = st.tabs(
+    ["📊 Genel bakış", "📋 İhaleler", "⚠️ Risk & anomali", "🧪 Model performansı", "📄 Şartname analizi", "🔔 Bildirimler"])
 
 # ------------------------------------------------------------------ genel bakış
 with tab_genel:
@@ -255,6 +255,35 @@ with tab_model:
         with st.expander("Tüm deney tablosu"):
             st.dataframe(res, hide_index=True, width="stretch")
 
+        dog = (m.get("gereksinim") or {}).get("dogrulama_100")
+        if dog:
+            st.divider()
+            st.subheader(f"Gereksinim çıkarımı doğrulaması ({dog['ilan_sayisi']} elle etiketlenmiş ilan)")
+            d1, d2, d3, d4 = st.columns(4)
+            v1_f1 = dog.get("v1_macro_f1")
+            d1.metric("Macro F1 (v2)", f"{dog['macro_f1']:.3f}",
+                      f"+{dog['macro_f1'] - v1_f1:.3f} (v1: {v1_f1:.3f})" if v1_f1 else None)
+            d2.metric("Micro F1", f"{dog['micro_f1']:.3f}")
+            d3.metric("Macro Precision", f"{dog['macro_precision']:.3f}")
+            d4.metric("Macro Recall", f"{dog['macro_recall']:.3f}")
+            df_dog = pd.DataFrame(dog["alan_bazli"])
+            if dog.get("v1_f1"):
+                v1_map = dog["v1_f1"]
+                comp = pd.concat([
+                    pd.DataFrame({"Alan": df_dog["ad"], "F1": df_dog["alan"].map(v1_map), "Sürüm": "İlk kural seti (v1)"}),
+                    pd.DataFrame({"Alan": df_dog["ad"], "F1": df_dog["f1"], "Sürüm": "İyileştirilmiş kural seti (v2)"}),
+                ])
+                fig_d = px.bar(comp, x="F1", y="Alan", color="Sürüm", barmode="group", orientation="h",
+                               color_discrete_sequence=["#b8c4d0", SERIES[0]],
+                               title="Alan bazlı F1 karşılaştırması (100 ilan doğrulama seti)")
+                st.plotly_chart(fig_style(fig_d, 420), width="stretch")
+            st.dataframe(
+                df_dog[["ad", "destek", "tp", "fp", "fn", "precision", "recall", "f1", "accuracy"]],
+                hide_index=True, width="stretch",
+                column_config={"ad": "Alan", "destek": "Pozitif örnek", "precision": "Precision",
+                               "recall": "Recall", "f1": "F1", "accuracy": "Doğruluk"},
+            )
+
 # ------------------------------------------------------------------ şartname analizi
 with tab_sartname:
     st.markdown("Bir **şartname veya ilan dosyası** (PDF, DOCX, TXT) yükleyin ya da metni yapıştırın; "
@@ -280,3 +309,83 @@ with tab_sartname:
                 st.dataframe(pd.DataFrame(res["benzer_ihaleler"]), hide_index=True, width="stretch")
             with st.expander("Ham çıktı (JSON)"):
                 st.json(res["gereksinimler"])
+
+# ------------------------------------------------------------------ bildirimler & demo
+with tab_bildirim:
+    from ihalebot.notify import discover_telegram_chat_id, load_rules, notify, save_rules, send_test_notification
+    config.reload_env()
+    st.markdown("`config/bildirim_kurallari.json` içindeki kriterlere uyan yeni ihaleler için **Telegram** ve **e-posta** "
+                "bildirimlerini buradan önizleyebilir ve canlı sunumda test edebilirsiniz.")
+
+    b1, b2, b3 = st.columns(3)
+    tok_ok = bool(config.TELEGRAM_BOT_TOKEN)
+    cid_ok = bool(config.TELEGRAM_CHAT_ID)
+    mail_ok = bool(config.SMTP_HOST and config.MAIL_TO)
+    b1.metric("Telegram Bot Token", "Tanımlı ✅" if tok_ok else "Eksik (.env)", delta_color="off")
+    b2.metric("Telegram Chat ID", config.TELEGRAM_CHAT_ID if cid_ok else "Eksik (.env)", delta_color="off")
+    b3.metric("E-posta (SMTP)", config.MAIL_TO if mail_ok else "Tanımsız", delta_color="off")
+
+    col_btn1, col_btn2, col_btn3 = st.columns(3)
+    if col_btn1.button("🔍 Bot & Chat ID Sorgula"):
+        try:
+            info = discover_telegram_chat_id()
+            st.success(f"Bot doğrulandı: @{info.get('bot_kullanici_adi')} ({info.get('bot_adi')})")
+            if info["sohbetler"]:
+                st.info("Bulunan sohbetler (`.env` içindeki `TELEGRAM_CHAT_ID=` karşısına yazın): "
+                        + ", ".join(f"`{c['chat_id']}` ({c['ad']})" for c in info["sohbetler"]))
+            else:
+                st.warning("Henüz bota mesaj atılmamış. Telegram'da botunuza `/start` yazıp tekrar deneyin.")
+        except Exception as e:  # noqa: BLE001
+            st.error(str(e))
+    if col_btn2.button("📨 Telegram Test Bildirimi Gönder", type="primary"):
+        try:
+            res_t = send_test_notification("telegram")
+            st.success(f"Telegram test mesajı gönderildi (`chat_id={res_t['chat_id']}`): {res_t['baslik']}")
+        except Exception as e:  # noqa: BLE001
+            st.error(str(e))
+    if col_btn3.button("✉️ E-posta Test Bildirimi Gönder"):
+        try:
+            res_e = send_test_notification("email")
+            st.success(f"E-posta gönderildi ({res_e['alici']}): {res_e['baslik']}")
+        except Exception as e:  # noqa: BLE001
+            st.error(str(e))
+
+    rules = load_rules()
+    st.subheader(f"Tanımlı bildirim kuralları ({len(rules)})")
+    if rules:
+        st.dataframe(pd.DataFrame(rules), hide_index=True, width="stretch")
+
+    with st.expander("➕ Yeni bildirim kuralı ekle"):
+        with st.form("yeni_kural"):
+            r_ad = st.text_input("Kural adı", placeholder="Örn: Ankara Yapım İhaleleri")
+            r_kw = st.text_input("Anahtar kelimeler (virgülle ayırın)", placeholder="inşaat, onarım, güçlendirme")
+            r_iller = st.multiselect("İller (boş = tümü)", sorted(df["il"].dropna().unique()))
+            r_turler = st.multiselect("İhale türleri (boş = tümü)", sorted(df["ihale_turu"].unique()))
+            r_risk = st.slider("En yüksek katılım zorluğu (max_risk)", 0, 100, 60)
+            r_kanallar = st.multiselect("Kanallar", ["telegram", "email"], default=["telegram"])
+            if st.form_submit_button("Kuralı kaydet") and r_ad.strip():
+                rules.append({
+                    "ad": r_ad.strip(),
+                    "anahtar_kelimeler": [k.strip() for k in r_kw.split(",") if k.strip()],
+                    "iller": r_iller,
+                    "turler": r_turler,
+                    "kategoriler": [],
+                    "max_risk": r_risk,
+                    "kanallar": r_kanallar or ["telegram"],
+                })
+                save_rules(rules)
+                st.success(f"'{r_ad.strip()}' kuralı kaydedildi.")
+                st.rerun()
+
+    st.subheader("Kurallarla eşleşen aktif ihaleler (önizleme)")
+    prev = notify(dry_run=True, limit=10)
+    st.caption(f"Toplam **{prev.get('eslesen', 0)}** bekleyen bildirim eşleşmesi bulundu (ilk {len(prev.get('onizleme', []))} tanesi gösteriliyor).")
+    for item in prev.get("onizleme", [])[:5]:
+        with st.expander(f"[{item['kanal'].upper()}] {item['kural']} — {item.get('baslik', '')}"):
+            st.code(item["mesaj"], language="text")
+
+    with db.connect() as conn:
+        sent_df = pd.read_sql_query("SELECT * FROM bildirimler ORDER BY gonderim_zamani DESC LIMIT 25", conn)
+    if not sent_df.empty:
+        st.subheader("Son gönderilen bildirimler")
+        st.dataframe(sent_df, hide_index=True, width="stretch")
