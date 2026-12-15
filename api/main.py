@@ -10,15 +10,24 @@ from typing import Optional
 
 from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 
 from ihalebot import config, db
 
 app = FastAPI(
     title="İhale Bot API",
     description="ilan.gov.tr ihale ilanlarının toplanması, analizi ve sorgulanması",
-    version="1.0.0",
+    version="1.1.0",
 )
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+class FiyatTahminIstek(BaseModel):
+    ihale_turu: str = Field(..., examples=["Mal Alımı"])
+    yaklasik_maliyet: float = Field(..., gt=0, examples=[2500000])
+    alt_kategori: str = Field("Genel", examples=["Bilgisayar ve Bilişim Ekipmanları"])
+    teklif_sayisi: int = Field(5, ge=1, le=100)
+    il: str = Field("ANKARA", examples=["ANKARA"])
 
 
 @app.get("/saglik", tags=["sistem"])
@@ -98,21 +107,74 @@ def model_metrikleri():
     return json.loads(p.read_text(encoding="utf-8"))
 
 
+@app.get("/ocr/durum", tags=["analiz"])
+def ocr_durum():
+    """Opsiyonel Tesseract OCR ortamının hazır olup olmadığını döndürür."""
+    from ihalebot.collector.documents import ocr_available
+    return ocr_available()
+
+
 @app.post("/sartname/analiz", tags=["analiz"])
-async def sartname_analiz(dosya: UploadFile = File(..., description="PDF, DOCX, HTML veya TXT")):
+async def sartname_analiz(
+    dosya: UploadFile = File(..., description="PDF, DOCX, HTML veya TXT"),
+    ocr: bool = Query(True, description="Taranmış PDF için opsiyonel Tesseract OCR dene"),
+):
     from ihalebot.analysis import analyze_text
-    from ihalebot.collector.documents import extract_text
+    from ihalebot.collector.documents import extract_text_with_info
     data = await dosya.read()
     try:
-        text = extract_text(data, dosya.filename or "dosya.txt")
+        info = extract_text_with_info(data, dosya.filename or "dosya.txt", use_ocr=ocr)
     except ValueError as e:
         raise HTTPException(400, str(e))
+    text = info["metin"]
     if not text.strip():
-        raise HTTPException(422, "Dosyadan metin çıkarılamadı (taranmış PDF olabilir)")
+        detay = f"Dosyadan metin çıkarılamadı ({info['uyari'] or 'taranmış PDF olabilir'})"
+        raise HTTPException(422, detay)
     res = analyze_text(text)
     res["metin_uzunlugu"] = len(text)
+    res["metin_yontemi"] = info["yontem"]
+    res["ocr_kullanildi"] = info["ocr_kullanildi"]
     res["metin_onizleme"] = text[:1500]
     return res
+
+
+@app.get("/fiyat/analiz", tags=["fiyat-prototip"])
+def fiyat_analiz():
+    """Örnek EKAP sonuç CSV'si üzerinden fiyat, kırım oranı ve rekabet analizi prototipi."""
+    from ihalebot.analysis.price import analyze_results
+    try:
+        return analyze_results()
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.post("/fiyat/analiz", tags=["fiyat-prototip"])
+async def fiyat_analiz_csv(dosya: UploadFile = File(..., description="EKAP sonuç ilanları CSV dosyası")):
+    """Kullanıcının yüklediği EKAP sonuç CSV'si üzerinde kırım oranı ve model değerlendirmesi çalıştırır."""
+    from ihalebot.analysis.price import analyze_results
+    data = await dosya.read()
+    try:
+        return analyze_results(data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/fiyat/tahmin", tags=["fiyat-prototip"])
+def fiyat_tahmin(istek: FiyatTahminIstek):
+    """EKAP sonuç prototip modeliyle beklenen kırım oranı (%) ve sözleşme bedeli tahmini üretir."""
+    from ihalebot.analysis.price import PriceModel, load_results_csv
+    try:
+        df = load_results_csv()
+        model = PriceModel().fit(df)
+        return model.predict(
+            ihale_turu=istek.ihale_turu,
+            yaklasik_maliyet=istek.yaklasik_maliyet,
+            alt_kategori=istek.alt_kategori,
+            teklif_sayisi=istek.teklif_sayisi,
+            il=istek.il,
+        )
+    except (FileNotFoundError, ValueError) as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/gorevler/calistir", tags=["sistem"])

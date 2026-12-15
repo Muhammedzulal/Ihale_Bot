@@ -7,10 +7,10 @@ uyan yeni ihaleler için Telegram / e-posta bildirimi gönderen sistem.
 ```
 ilan.gov.tr API ──► collector ──► SQLite ──► analysis (NLP/ML) ──► FastAPI  ──► dış sistemler
    (requests /       (ayrıştırma,                 ├ gereksinim çıkarımı      Streamlit ──► kullanıcı
-    Playwright)       PDF/DOCX)                   ├ kategori sınıflandırma   Telegram / e-posta
+    Playwright)       PDF/DOCX + OCR)             ├ kategori sınıflandırma   Telegram / e-posta
                                                   ├ benzer ihale arama
-       APScheduler (periyodik)                    ├ anomali tespiti
-                                                  └ katılım zorluğu skoru
+       APScheduler (periyodik)                    ├ anomali & zorluk skoru
+                                                  └ fiyat/kırım prototipi (EKAP)
 ```
 
 ## Kurulum
@@ -23,13 +23,15 @@ playwright install chromium     # yalnızca --mode playwright kullanılacaksa
 copy .env.example .env          # bildirim ayarları için doldurun
 ```
 
+*(Opsiyonel — taranmış görüntü PDF şartnameleri için OCR: `pip install pytesseract` + sistemde Tesseract OCR `tur` dil paketi.)*
+
 ## Hızlı başlangıç
 
 ```bash
 python -m ihalebot collect --pages 200   # tüm aktif ihaleleri çek (~4000 ilan, sayfa başına 20)
 python -m ihalebot analyze               # gereksinim, kategori, benzerlik, anomali, risk
 python -m ihalebot experiment            # Ar-Ge deneyleri -> reports/metrics.json + grafikler
-streamlit run dashboard/app.py           # panel: http://localhost:8501
+streamlit run dashboard/app.py           # panel: http://localhost:8501 (7 sekme + tek tıkla güncelleme)
 uvicorn api.main:app --reload            # API:   http://127.0.0.1:8000/docs
 ```
 
@@ -48,12 +50,14 @@ Diğer komutlar:
 | `python -m ihalebot collect --mode playwright --show` | API doğrudan engellenirse gerçek tarayıcı üzerinden çeker |
 | `python -m ihalebot run` | collect + analyze + yeni ilanlar için bildirim |
 | `python -m ihalebot schedule --hours 6` | APScheduler ile 6 saatte bir `run` |
+| `python -m ihalebot fiyat` | EKAP sonuç CSV'si üzerinden fiyat/kırım oranı prototip analizi |
+| `python -m ihalebot fiyat --yaklasik-maliyet 2500000 --teklif-sayisi 6` | Tekil kırım oranı & sözleşme bedeli tahmini |
 | `python -m ihalebot notify --dry-run` | Gönderilecek bildirimleri önizle |
 | `python -m ihalebot notify --check-bot` | Telegram bot bağlantısını ve `chat_id` bilgisini sorgula |
 | `python -m ihalebot notify --test` | Tek mesajlık canlı Telegram / e-posta demo bildirimi gönder |
-| `python -m ihalebot sartname dosya.pdf` | PDF/DOCX şartnameden gereksinim çıkarımı + benzer ihaleler |
+| `python -m ihalebot sartname dosya.pdf` | PDF/DOCX şartnameden gereksinim çıkarımı + benzer ihaleler (opsiyonel OCR) |
 | `python -m ihalebot stats` | Veri tabanı özeti |
-| `pytest` | Testler |
+| `pytest` | Testler (13/13) |
 
 ## Proje yapısı
 
@@ -64,21 +68,26 @@ ihalebot/
   collector/
     ilan_api.py             ilan.gov.tr JSON API istemcisi (requests + Playwright yedek modu)
     parser.py               API yanıtı -> yapılandırılmış kayıt (İKN, tarih, usul, tür, konu...)
-    documents.py            PDF (pdfplumber/pypdf), DOCX, HTML, TXT metin çıkarma
+    documents.py            PDF (pdfplumber/pypdf + opsiyonel Tesseract OCR), DOCX, HTML, TXT metin çıkarma
     legacy_playwright_scraper.py   ilk prototip (link toplama), referans için
   analysis/
     requirements.py         kural tabanlı NLP: iş deneyimi oranı, belgeler, numune, yerli istekli, muhammen bedel...
     classifier.py           TF-IDF + NB / LogReg / LinearSVC karşılaştırması, kalibre edilmiş kategori modeli
     scoring.py              benzerlik (kosinüs), IsolationForest + kural anomali, katılım zorluğu skoru
+    price.py                EKAP sonuç CSV'si üzerinden fiyat/kırım oranı ve rekabet analizi prototipi
     experiments.py          Ar-Ge deney düzeneği ve grafikler
   notify/                   Telegram Bot API ve SMTP bildirimleri
 api/main.py                 FastAPI uç noktaları
-dashboard/app.py            Streamlit paneli
+dashboard/app.py            Streamlit paneli (7 sekme + tek tıkla canlı güncelleme)
 config/bildirim_kurallari.json   bildirim kriterleri
 tools/browser_export.js     tarayıcı konsolundan veri dışa aktarma (son çare yedek)
-docs/ARGE_RAPORU.md         Ar-Ge raporu
+docs/ARGE_RAPORU.md         Ar-Ge ve ders raporu
 docs/MODUL_VE_SUNUM_REHBERI.md  ekip için modül çalışma ve sunum/demo rehberi
+docs/SUNUM_SLAYTLARI.md     11 slaytlık sunum taslağı (Marp / PowerPoint uyumlu)
+docs/CANLI_DEMO_SENARYOSU.md 5 dakikalık adım adım canlı sunum demo akışı ve B planı
 data/ornek/gereksinim_etiketli_100.json  elle etiketlenmiş 100 ilanlık doğrulama seti
+data/ornek/ekap_sonuc_ornek.csv          EKAP sonuç şemasına uygun 120 kayıtlık fiyat/kırım prototip verisi
+data/ornek/ornek_sartname_demo.txt       canlı demo için hazır örnek şartname metni
 ```
 
 ## Veri kaynağı
@@ -102,7 +111,11 @@ elde edilen şartname PDF/DOCX dosyaları `sartname` komutu veya panelden yükle
 | `GET /filtreler` | filtre seçenekleri |
 | `GET /anomaliler` | anomali işaretli ihaleler |
 | `GET /model/metrikler` | deney sonuçları |
-| `POST /sartname/analiz` | dosya yükleyerek şartname analizi |
+| `GET /ocr/durum` | opsiyonel Tesseract OCR hazırlık durumu |
+| `POST /sartname/analiz` | dosya yükleyerek şartname analizi (`ocr=true/false`) |
+| `GET /fiyat/analiz` | örnek EKAP sonuç verisiyle fiyat/kırım oranı analizi (prototip) |
+| `POST /fiyat/analiz` | özel EKAP sonuç CSV dosyasıyla analiz |
+| `POST /fiyat/tahmin` | yaklaşık maliyet + tür + kategori + teklif sayısı → tahmini kırım ve sözleşme bedeli |
 | `POST /gorevler/calistir` | toplama+analiz+bildirim işini arka planda başlatır |
 | `GET /bildirimler/kurallar` | tanımlı bildirim kuralları ve kanal hazırlık durumu |
 | `GET /bildirimler/onizleme` | kurallarla eşleşen aktif ihalelerin bildirim önizlemesi |

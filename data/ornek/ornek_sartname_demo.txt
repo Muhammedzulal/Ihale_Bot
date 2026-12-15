@@ -1,0 +1,29 @@
+İHALE İLANI VE İDARİ ŞARTNAME ÖZETİ (CANLI DEMO ÖRNEĞİ)
+
+1- İdarenin
+1.1. Adı : ÖRNEK BELEDİYE BAŞKANLIĞI BİLGİ İŞLEM MÜDÜRLÜĞÜ
+1.2. Adresi : Çankaya / ANKARA
+
+2- İhale konusu mal alımının
+2.1. İhale Kayıt Numarası (İKN) : 2026/884512
+2.2. Adı : Akıllı Kent Veri Merkezi Sunucu, Ağ Altyapısı ve Yazılım Lisansı Alımı
+2.3. Niteliği, türü ve miktarı : 12 adet kurumsal sunucu, 4 adet omurga anahtarlama cihazı, yedekleme ünitesi ve 3 yıllık sanallaştırma lisansı temini ve kurulumu
+
+3- İhalenin
+3.1. İhale usulü : 4734 sayılı Kamu İhale Kanununun 19 uncu maddesine göre açık ihale usulü
+3.2. Tarihi ve saati : 29.12.2026 - 10:30
+
+4- İhaleye katılabilme şartları ve istenilen belgeler ile yeterlik değerlendirmesinde uygulanacak kriterler:
+4.1. İhaleye katılma şartları ve istenilen belgeler:
+4.1.1. Teklif vermeye yetkili olduğunu gösteren bilgiler ve yetkili satıcı / üretici yetki belgesi sunulacaktır.
+4.2. Ekonomik ve mali yeterliğe ilişkin belgeler:
+4.2.1. İsteklinin ihalenin yapıldığı yıldan önceki yıla ait yıl sonu bilançosu veya eşdeğer belgeleri ile iş hacmini gösteren belgeler sunulacaktır.
+4.3. Mesleki ve teknik yeterliğe ilişkin belgeler:
+4.3.1. İş deneyimini gösteren belgeler: Son beş yıl içinde bedel içeren bir sözleşme kapsamında kabul işlemleri tamamlanan ve teklif edilen bedelin % 40 oranından az olmamak üzere ihale konusu iş veya benzer işlere ilişkin iş deneyimini gösteren belgeler sunulacaktır.
+4.3.2. Kalite ve standart belgeleri: İstekliler TS EN ISO 9001 Kalite Yönetim Sistemi Belgesi, ISO/IEC 27001 Bilgi Güvenliği Yönetim Sistemi Belgesi ve TSE Hizmet Yeterlilik Belgesi (HYB) sunacaklardır.
+4.3.3. Demonstrasyon ve numune: Teklif edilen omurga anahtarlama cihazı için değerlendirme aşamasında 1 adet numune sunulması ve teknik demonstrasyon yapılması istenmektedir.
+
+5- Ekonomik açıdan en avantajlı teklif fiyatla birlikte fiyat dışındaki unsurlar da dikkate alınarak belirlenecektir.
+6- İhaleye sadece yerli istekliler katılabilecektir. Yerli malı teklif eden istekliler lehine % 15 oranında fiyat avantajı uygulanacaktır (Yerli Malı Belgesi sunulması şartıyla).
+10- Bu ihalede, kısmı teklif verilebilir.
+11- İstekliler tekliflerini EKAP üzerinden e-imza ile e-teklif olarak göndereceklerdir.

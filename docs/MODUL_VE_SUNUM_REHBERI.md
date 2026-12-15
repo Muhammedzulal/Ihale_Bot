@@ -22,7 +22,7 @@ Bu doküman, 3 kişilik ekip üyelerinin sunum öncesinde kendi modüllerine hâ
 4. **Ayrıştırma (`parser.py`) ve Doküman Okuma (`documents.py`)**
    - `html_to_text`: İlan HTML tablolarını temiz satır/sekme yapısına çevirir, `Etiket : Değer` alanlarını birleştirir.
    - `extract_konu`: KİK ilanlarındaki **Madde 3.1 (Adı)** ve **Madde 3.2 (Niteliği, türü ve miktarı)** alanlarını ayıklar. Bu alan sınıflandırma modelinin başarısını doğrudan artırır.
-   - `documents.py`: Yüklenen şartname dosyalarını önce `pdfplumber` (tablo düzeni için), başarısız olursa `pypdf` yedeğiyle; Word dosyalarını ise `python-docx` (paragraflar + tablolar) ile düz metne çevirir.
+   - `documents.py`: Yüklenen şartname dosyalarını önce `pdfplumber` (tablo düzeni için), başarısız olursa `pypdf` yedeğiyle; metin katmanı olmayan taranmış PDF'lerde ise opsiyonel **Tesseract OCR** (`ocr_pdf_to_text`, `tur+eng`) ile; Word dosyalarını `python-docx` ile düz metne çevirir.
    - `schedule` komutu `APScheduler` (`BlockingScheduler`, `Europe/Istanbul`) ile belirlenen saat aralığında `collect → analyze → notify` döngüsünü çalıştırır.
 
 ---
@@ -41,6 +41,8 @@ Bu doküman, 3 kişilik ekip üyelerinin sunum öncesinde kendi modüllerine hâ
    - **Benzerlik (`SimilarityIndex`):** `başlık + konu` TF-IDF vektörleri üzerinde kosinüs benzerliği ile en benzer 5 ihale (`skor ≥ 0,25`) bulunur.
    - **Anomali (`detect_anomalies`):** Her ihale türü kendi içinde Z-skor ile standartlaştırılıp 9 özellik üzerinde `IsolationForest` (`contamination=0.05`) çalıştırılır; en yüksek `|z|` skorlu özellikler Türkçe gerekçe olarak üretilir. Buna ek olarak 7 günden kısa süre, marka ifadesi ve **olası ihale bölme** (aynı idarenin aynı türde `≥0,80` benzerlikte en az 2 başka ilanı) kuralları uygulanır.
    - **Katılım Zorluğu / Risk Skoru (`risk_score`):** 0–100 arası açıklanabilir puanlama (Düşük `<25`, Orta `25–49`, Yüksek `≥50`).
+4. **Fiyat & Kırım Oranı Prototipi (`price.py`):**
+   - `ilan.gov.tr`'de yaklaşık maliyet yayımlanmadığından EKAP sonuç ilanı şemasına uygun 120 kayıtlık örnek veri setiyle (`data/ornek/ekap_sonuc_ornek.csv`) veya kullanıcının yüklediği gerçek EKAP CSV'siyle çalışır. Taban / Ridge / Random Forest modellerini 5 katlı CV ile karşılaştırır (`Ridge MAE: 2,20 puan, R²: 0,836`) ve interaktif kırım/sözleşme bedeli tahmini üretir.
 
 ---
 
@@ -50,15 +52,17 @@ Bu doküman, 3 kişilik ekip üyelerinin sunum öncesinde kendi modüllerine hâ
    - Harici ORM gerektirmeyen standart `sqlite3` katmanı; 4 tablo: `ihaleler`, `analizler` (`ON DELETE CASCADE`), `bildirimler` (`PRIMARY KEY (ihale_id, kanal, kural)` ile mükerrer gönderim engeli) ve `calisma_log`.
    - `upsert_ihaleler` idempotent çalışır (aynı ilan tekrar çekilirse günceller, yeni ID listesini bildirim modülüne döndürür). JSON alanlar (`gereksinimler`, `benzerler`, `anomali_nedenleri` vb.) yazarken serileştirilir, okurken otomatik çözülür.
 2. **REST API (`api/main.py`)**
-   - FastAPI tabanlı servis: `/saglik`, `/ihaleler`, `/ihaleler/{id}`, `/istatistikler`, `/filtreler`, `/anomaliler`, `/model/metrikler`, `POST /sartname/analiz` (dosya yükleme), `POST /gorevler/calistir` (`BackgroundTasks`), `/bildirimler/kurallar`, `/bildirimler/onizleme` ve `POST /bildirimler/test`.
+   - FastAPI tabanlı 14 uç noktalı servis: `/saglik`, `/ihaleler`, `/ihaleler/{id}`, `/istatistikler`, `/filtreler`, `/anomaliler`, `/model/metrikler`, `/ocr/durum`, `POST /sartname/analiz` (`ocr` parametreli), `GET/POST /fiyat/analiz`, `POST /fiyat/tahmin`, `POST /gorevler/calistir`, `/bildirimler/kurallar`, `/bildirimler/onizleme` ve `POST /bildirimler/test`.
 3. **Kullanıcı Paneli (`dashboard/app.py`)**
-   - Streamlit + Plotly ile 6 sekmeli etkileşimli arayüz:
+   - Streamlit + Plotly ile **7 sekmeli** etkileşimli arayüz ve sol kenar çubuğunda **tek tıkla "🔄 Yeni İhaleleri Çek & Analiz Et"** güncelleme aracı:
      1. `📊 Genel bakış`: KPI kartları, günlük zaman serisi, il/sektör/kurum dağılımları
      2. `📋 İhaleler`: Seçilebilir tablo, CSV indirme, ihale detay + gereksinim + benzer ihale kartı
      3. `⚠️ Risk & anomali`: Zorluk dağılımı ve gerekçeli anomali tablosu
      4. `🧪 Model performansı`: 24 deney karşılaştırması, sınıf bazlı F1, karıştırılan çiftler ve **100 ilanlık gereksinim doğrulama sonuçları**
-     5. `📄 Şartname analizi`: PDF/DOCX/TXT yükleyerek anlık gereksinim + kategori + benzer ihale analizi
-     6. `🔔 Bildirimler`: Kural yönetimi, eşleşen ihale önizleme ve tek tıkla canlı Telegram/e-posta test bildirimi
+     5. `📄 Şartname analizi`: PDF/DOCX/TXT yükleme, opsiyonel Tesseract OCR desteği ve canlı demo için tek tıkla örnek şartname doldurma
+     6. `💰 Fiyat & kırım (Prototip)`: EKAP sonuç CSV analizi, rekabet-kırım grafikleri ve interaktif kırım/bedel tahmini
+     7. `🔔 Bildirimler`: Kural ekleme/silme, eşleşen ihale önizleme ve tek tıkla canlı Telegram/e-posta test bildirimi
+   - *Sunum dokümanları:* Hazır 11 slaytlık sunum içeriği için `docs/SUNUM_SLAYTLARI.md`, 5 dakikalık adım adım canlı demo akışı için `docs/CANLI_DEMO_SENARYOSU.md` dosyalarına bakın.
 4. **Bildirim Sistemi (`notify/__init__.py`)**
    - `config/bildirim_kurallari.json` üzerinden anahtar kelime, il, ihale türü, kategori ve maksimum zorluk skoru filtreleriyle çalışır; Türkçe büyük/küçük harf (`İ/i`, `I/ı`) dönüşümünü doğru yapar.
 
