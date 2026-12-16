@@ -6,10 +6,11 @@
     python -m ihalebot import data/ihale_export.json
     python -m ihalebot analyze                     # NLP/ML analizini çalıştır
     python -m ihalebot experiment                  # Ar-Ge deneyleri + rapor (reports/)
+    python -m ihalebot fiyat                       # EKAP sonuç CSV'si ile fiyat/kırım prototipi
     python -m ihalebot notify --dry-run            # bildirimleri önizle
     python -m ihalebot run                         # collect + analyze + notify
     python -m ihalebot schedule --hours 6          # 6 saatte bir otomatik çalıştır
-    python -m ihalebot sartname sartname.pdf       # PDF/DOCX şartname analizi
+    python -m ihalebot sartname sartname.pdf       # PDF/DOCX şartname analizi (opsiyonel OCR)
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ import json
 import logging
 import sys
 import time
+from pathlib import Path
 
 
 def _print(obj) -> None:
@@ -46,6 +48,29 @@ def cmd_analyze(a):
 def cmd_experiment(a):
     from .analysis.experiments import run_experiments
     _print(run_experiments(folds=a.folds))
+
+
+def cmd_fiyat(a):
+    from . import config
+    from .analysis.price import PriceModel, analyze_results, load_results_csv, plot_price_analysis
+    src = Path(a.csv) if a.csv else None
+    out = analyze_results(src, folds=a.folds)
+    if a.grafik:
+        df = load_results_csv(src)
+        plot_path = config.REPORT_DIR / "fiyat_kirim_prototip.png"
+        plot_price_analysis(df, plot_path)
+        out["grafik"] = str(plot_path)
+    if a.yaklasik_maliyet:
+        df = load_results_csv(src)
+        model = PriceModel().fit(df, folds=a.folds)
+        out["tahmin"] = model.predict(
+            ihale_turu=a.tur,
+            yaklasik_maliyet=a.yaklasik_maliyet,
+            alt_kategori=a.kategori,
+            teklif_sayisi=a.teklif_sayisi,
+            il=a.il,
+        )
+    _print(out)
 
 
 def cmd_notify(a):
@@ -108,10 +133,16 @@ def cmd_schedule(a):
 
 def cmd_sartname(a):
     from .analysis import analyze_text
-    from .collector.documents import extract_file
-    text = extract_file(a.path)
+    from .collector.documents import extract_text_with_info
+    p = Path(a.path)
+    info = extract_text_with_info(p.read_bytes(), p.name, use_ocr=not a.no_ocr)
+    text = info["metin"]
+    if not text.strip():
+        raise SystemExit(f"Metin çıkarılamadı: {info.get('uyari') or 'boş dosya'}")
     r = analyze_text(text)
     r["metin_uzunlugu"] = len(text)
+    r["metin_yontemi"] = info["yontem"]
+    r["ocr_kullanildi"] = info["ocr_kullanildi"]
     _print(r)
 
 
@@ -146,6 +177,17 @@ def main(argv=None):
     s.add_argument("--folds", type=int, default=5)
     s.set_defaults(func=cmd_experiment)
 
+    s = sub.add_parser("fiyat", help="EKAP sonuç CSV'si üzerinden fiyat/kırım oranı analizi (prototip)")
+    s.add_argument("csv", nargs="?", default=None, help="EKAP sonuç CSV yolu (boş = örnek veri seti)")
+    s.add_argument("--folds", type=int, default=5)
+    s.add_argument("--grafik", action="store_true", help="reports/fiyat_kirim_prototip.png grafiğini üret")
+    s.add_argument("--yaklasik-maliyet", type=float, default=None, help="tekil tahmin için yaklaşık maliyet (TL)")
+    s.add_argument("--tur", default="Mal Alımı", help="tekil tahmin için ihale türü")
+    s.add_argument("--kategori", default="Bilgisayar ve Bilişim Ekipmanları", help="tekil tahmin için alt kategori")
+    s.add_argument("--teklif-sayisi", type=int, default=5, help="tekil tahmin için beklenen teklif sayısı")
+    s.add_argument("--il", default="ANKARA", help="tekil tahmin için il")
+    s.set_defaults(func=cmd_fiyat)
+
     s = sub.add_parser("notify", help="bildirim gönder veya test et")
     s.add_argument("--dry-run", action="store_true", help="göndermeden eşleşen bildirimleri önizle")
     s.add_argument("--limit", type=int, default=5, help="tek seferde gönderilecek/önizlenecek en fazla bildirim")
@@ -164,6 +206,7 @@ def main(argv=None):
 
     s = sub.add_parser("sartname", help="PDF/DOCX/TXT şartname analizi")
     s.add_argument("path")
+    s.add_argument("--no-ocr", action="store_true", help="taranmış PDF'lerde OCR denemesini kapat")
     s.set_defaults(func=cmd_sartname)
 
     s = sub.add_parser("stats", help="veri tabanı özeti")
