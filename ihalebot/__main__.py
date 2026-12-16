@@ -153,6 +153,11 @@ def cmd_stats(a):
     _print({k: s[k] for k in ("toplam", "aktif", "kurum_sayisi", "anomali", "tur", "risk_seviye")})
 
 
+def cmd_bot(a):
+    from .notify.telegram_bot import TelegramBotHandler
+    TelegramBotHandler().poll_forever()
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="ihalebot", description="İhale Bot — ilan.gov.tr ihale takip ve analiz aracı")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -211,6 +216,9 @@ def main(argv=None):
 
     s = sub.add_parser("stats", help="veri tabanı özeti")
     s.set_defaults(func=cmd_stats)
+
+    s = sub.add_parser("bot", help="interaktif Telegram botunu (/help, /ara, /uygun) başlat")
+    s.set_defaults(func=cmd_bot)
 
     a = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,

@@ -229,3 +229,38 @@ def test_company_portal_api_end_to_end(tmp_db, monkeypatch):
     )
     assert sart.status_code == 200
     assert "uygunluk" in sart.json()
+
+
+def test_telegram_bot_commands(tmp_db):
+    from ihalebot import db
+    from ihalebot.auth import auth_service
+    from ihalebot.collector.parser import parse_ad
+    from ihalebot.notify.telegram_bot import TelegramBotHandler
+
+    rec = parse_ad(FIX[0]["ad"], FIX[0]["detail"])
+    rec["id"] = "tg_1"
+    rec["baslik"] = "Çelik Boru ve Yazılım Alımı"
+    rec["ihale_tarihi"] = "2999-01-01 10:00"
+    with db.connect() as conn:
+        db.upsert_ihaleler(conn, [rec])
+
+    auth_service.register(
+        ad="Demir Çelik A.Ş.",
+        eposta="bot@demircelik.com",
+        sifre="123456",
+        anahtar_kelimeler=["çelik"],
+    )
+
+    bot = TelegramBotHandler(token="dummy")
+    help_msg = bot.handle_command("/help")
+    assert "/ara" in help_msg and "/uygun" in help_msg and "/istatistik" in help_msg
+
+    stats_msg = bot.handle_command("/istatistik")
+    assert "Toplam ihale: <b>1</b>" in stats_msg
+
+    ara_msg = bot.handle_command("/ara çelik")
+    assert "Çelik Boru" in ara_msg
+
+    uygun_msg = bot.handle_command("/uygun bot@demircelik.com")
+    assert "Demir Çelik A.Ş." in uygun_msg
+
