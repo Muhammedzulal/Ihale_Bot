@@ -20,44 +20,235 @@ from ihalebot.services.matcher import BELGE_SECENEKLERI, EligibilityMatcher  # n
 
 st.set_page_config(page_title="İhale Bot · Şirket İhale Platformu", page_icon="📑", layout="wide")
 
-# ------------------------------------------------------------------ Stil & Sabitler
-CUSTOM_CSS = """
+# ------------------------------------------------------------------ Tema (Gece / Gündüz) & Stil
+if "dark_mode" not in st.session_state:
+    st.session_state["dark_mode"] = False
+
+DARK = st.sidebar.toggle("🌙 Gece Modu", key="dark_mode", help="Arayüzü gece veya gündüz temasına geçirir")
+
+THEMES = {
+    "light": {
+        "bg": "#F6F5F0",
+        "sidebar": "#EFECE4",
+        "surface": "#FFFFFF",
+        "surface_alt": "#FAF9F6",
+        "border": "#E5E1D8",
+        "text": "#1F2426",
+        "text_body": "#384145",
+        "muted": "#6B7479",
+        "accent": "#1F5E5B",
+        "accent_hover": "#174947",
+        "accent_soft": "#E6F2F1",
+        "accent_text": "#164A47",
+        "shadow": "0 4px 18px rgba(24, 30, 34, 0.045)",
+        "grid": "rgba(31, 36, 38, 0.08)",
+        "ok_bg": "#E6F4EA", "ok_fg": "#186A3B",
+        "warn_bg": "#FEF3DD", "warn_fg": "#9A5B13",
+        "err_bg": "#FDE8E8", "err_fg": "#A61B1B",
+    },
+    "dark": {
+        "bg": "#121518",
+        "sidebar": "#171B20",
+        "surface": "#1C2128",
+        "surface_alt": "#222831",
+        "border": "#2B333D",
+        "text": "#EDF2F4",
+        "text_body": "#CFD8DF",
+        "muted": "#8E9BA6",
+        "accent": "#4DB8AC",
+        "accent_hover": "#3CA398",
+        "accent_soft": "rgba(77, 184, 172, 0.14)",
+        "accent_text": "#7CE0D5",
+        "shadow": "0 6px 22px rgba(0, 0, 0, 0.28)",
+        "grid": "rgba(237, 242, 244, 0.09)",
+        "ok_bg": "rgba(34, 197, 94, 0.16)", "ok_fg": "#86EFAC",
+        "warn_bg": "rgba(245, 158, 11, 0.16)", "warn_fg": "#FCD34D",
+        "err_bg": "rgba(239, 68, 68, 0.16)", "err_fg": "#FCA5A5",
+    },
+}
+T = THEMES["dark" if DARK else "light"]
+
+CUSTOM_CSS = f"""
 <style>
-    .block-container { padding-top: 1.5rem; padding-bottom: 2rem; }
-    .hero-banner {
-        background: linear-gradient(135deg, #0f2942 0%, #1d4e89 100%);
-        color: #ffffff;
-        padding: 1.25rem 1.5rem;
-        border-radius: 12px;
-        margin-bottom: 1.2rem;
-    }
-    .hero-banner h2 { margin: 0 0 0.3rem 0; color: #ffffff; font-size: 1.45rem; }
-    .hero-banner p { margin: 0; color: #dbeafe; font-size: 0.95rem; }
-    .badge {
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+
+    html, body, [class*="css"], .stApp {{
+        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif !important;
+    }}
+    .stApp {{
+        background-color: {T['bg']} !important;
+        color: {T['text']} !important;
+    }}
+    [data-testid="stHeader"] {{
+        background: transparent !important;
+    }}
+    section[data-testid="stSidebar"] {{
+        background-color: {T['sidebar']} !important;
+        border-right: 1px solid {T['border']} !important;
+    }}
+    section[data-testid="stSidebar"] * {{
+        color: {T['text']} !important;
+    }}
+    .block-container {{
+        padding-top: 1.4rem !important;
+        padding-bottom: 2.5rem !important;
+        max-width: 1380px !important;
+    }}
+    h1, h2, h3, h4 {{
+        color: {T['text']} !important;
+        letter-spacing: -0.02em !important;
+        font-weight: 600 !important;
+    }}
+    p, li, label, .stMarkdown {{
+        color: {T['text_body']} !important;
+    }}
+    [data-testid="stCaptionContainer"], .stCaption {{
+        color: {T['muted']} !important;
+    }}
+
+    /* Yumuşak Hero Kartı */
+    .hero-card {{
+        background: {T['surface']};
+        border: 1px solid {T['border']};
+        border-left: 4px solid {T['accent']};
+        border-radius: 18px;
+        padding: 1.35rem 1.6rem;
+        margin-bottom: 1.25rem;
+        box-shadow: {T['shadow']};
+    }}
+    .hero-pill {{
         display: inline-block;
-        padding: 0.22rem 0.65rem;
+        background: {T['accent_soft']};
+        color: {T['accent_text']};
+        font-size: 0.76rem;
+        font-weight: 600;
+        padding: 0.24rem 0.72rem;
+        border-radius: 999px;
+        margin-bottom: 0.5rem;
+        letter-spacing: 0.01em;
+    }}
+    .hero-card h2 {{
+        margin: 0 0 0.35rem 0 !important;
+        font-size: 1.45rem !important;
+        color: {T['text']} !important;
+    }}
+    .hero-card p {{
+        margin: 0 !important;
+        color: {T['muted']} !important;
+        font-size: 0.93rem !important;
+        line-height: 1.5;
+    }}
+
+    /* Metrik Kartları */
+    [data-testid="stMetric"] {{
+        background: {T['surface']} !important;
+        border: 1px solid {T['border']} !important;
+        border-radius: 16px !important;
+        padding: 0.95rem 1.15rem !important;
+        box-shadow: {T['shadow']} !important;
+    }}
+    [data-testid="stMetricLabel"] p {{
+        color: {T['muted']} !important;
+        font-size: 0.82rem !important;
+        font-weight: 500 !important;
+    }}
+    [data-testid="stMetricValue"] {{
+        color: {T['text']} !important;
+        font-weight: 700 !important;
+        font-size: 1.55rem !important;
+    }}
+
+    /* Yumuşak Pill Sekmeler */
+    .stTabs [data-baseweb="tab-list"] {{
+        gap: 0.4rem;
+        background: {T['surface']};
+        padding: 0.4rem;
+        border-radius: 14px;
+        border: 1px solid {T['border']};
+        box-shadow: {T['shadow']};
+        flex-wrap: wrap;
+    }}
+    .stTabs [data-baseweb="tab"] {{
+        border-radius: 10px !important;
+        padding: 0.48rem 0.95rem !important;
+        font-weight: 500 !important;
+        font-size: 0.87rem !important;
+        color: {T['muted']} !important;
+        border: none !important;
+        background: transparent !important;
+    }}
+    .stTabs [aria-selected="true"] {{
+        background: {T['accent_soft']} !important;
+        color: {T['accent_text']} !important;
+        font-weight: 600 !important;
+    }}
+    .stTabs [data-baseweb="tab-highlight"] {{
+        display: none !important;
+    }}
+
+    /* Butonlar, Girdiler ve Kartlar */
+    .stButton > button, .stDownloadButton > button, [data-testid="stFormSubmitButton"] > button {{
+        border-radius: 12px !important;
+        font-weight: 600 !important;
+        border: 1px solid {T['border']} !important;
+        transition: all 0.16s ease !important;
+    }}
+    .stButton > button[kind="primary"], [data-testid="stFormSubmitButton"] > button[kind="primary"] {{
+        background-color: {T['accent']} !important;
+        color: #FFFFFF !important;
+        border-color: {T['accent']} !important;
+    }}
+    .stButton > button[kind="primary"]:hover, [data-testid="stFormSubmitButton"] > button[kind="primary"]:hover {{
+        background-color: {T['accent_hover']} !important;
+        border-color: {T['accent_hover']} !important;
+    }}
+    [data-testid="stExpander"] {{
+        background: {T['surface']} !important;
+        border: 1px solid {T['border']} !important;
+        border-radius: 14px !important;
+    }}
+    [data-testid="stForm"] {{
+        background: {T['surface']} !important;
+        border: 1px solid {T['border']} !important;
+        border-radius: 16px !important;
+        padding: 1.1rem 1.25rem !important;
+    }}
+    input, textarea, [data-baseweb="select"] > div {{
+        border-radius: 11px !important;
+        background-color: {T['surface_alt']} !important;
+        color: {T['text']} !important;
+        border-color: {T['border']} !important;
+    }}
+
+    /* Rozetler */
+    .badge {{
+        display: inline-block;
+        padding: 0.3rem 0.85rem;
         border-radius: 999px;
         font-weight: 600;
-        font-size: 0.82rem;
-        margin-right: 0.35rem;
-    }
-    .badge-ok { background: #dcfce7; color: #166534; }
-    .badge-warn { background: #fef3c7; color: #92400e; }
-    .badge-err { background: #fee2e2; color: #991b1b; }
+        font-size: 0.84rem;
+        margin-bottom: 0.5rem;
+    }}
+    .badge-ok {{ background: {T['ok_bg']}; color: {T['ok_fg']}; }}
+    .badge-warn {{ background: {T['warn_bg']}; color: {T['warn_fg']}; }}
+    .badge-err {{ background: {T['err_bg']}; color: {T['err_fg']}; }}
 </style>
 """
 st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 
-SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
+SERIES = ["#1F5E5B", "#C96B3B", "#3B82A6", "#D49B35", "#8E6C9E", "#2E8B57", "#5B6AD0", "#D15B5B"]
+if DARK:
+    SERIES = ["#4DB8AC", "#E2955B", "#64B5D6", "#E6B85C", "#B497C9", "#52C788", "#8B98E8", "#EB7A7A"]
+
 TUR_RENK = {
     "Mal Alımı": SERIES[0],
     "Kiralama ve Hizmet Alımı": SERIES[1],
     "Yapım İşi": SERIES[2],
     "Satış": SERIES[3],
     "Kiraya Verme": SERIES[4],
-    "Belirtilmemiş": "#9c9c9c",
+    "Belirtilmemiş": "#8E9BA6",
 }
-RISK_RENK = {"Düşük": "#008a17", "Orta": "#f2a600", "Yüksek": "#ec4647"}
+RISK_RENK = {"Düşük": SERIES[5], "Orta": SERIES[3], "Yüksek": SERIES[7]}
 TAKIP_ETIKET = {
     "inceleniyor": "🔍 İnceleniyor",
     "hazirlaniyor": "📝 Teklif Hazırlanıyor",
@@ -72,14 +263,15 @@ MATCHER = EligibilityMatcher()
 def fig_style(fig, h: int = 340):
     fig.update_layout(
         height=h,
-        margin=dict(l=10, r=10, t=40, b=10),
+        margin=dict(l=12, r=12, t=44, b=12),
         legend_title_text="",
         plot_bgcolor="rgba(0,0,0,0)",
         paper_bgcolor="rgba(0,0,0,0)",
-        font=dict(size=12),
+        font=dict(family="Plus Jakarta Sans, sans-serif", size=12, color=T["text_body"]),
+        title_font=dict(size=14, color=T["text"]),
     )
-    fig.update_xaxes(showgrid=False)
-    fig.update_yaxes(gridcolor="rgba(128,128,128,0.15)")
+    fig.update_xaxes(showgrid=False, tickfont=dict(color=T["muted"]))
+    fig.update_yaxes(gridcolor=T["grid"], tickfont=dict(color=T["muted"]))
     return fig
 
 
@@ -304,16 +496,18 @@ if anomali:
 # ------------------------------------------------------------------ Üst Başlık Bandı
 if company:
     st.markdown(
-        f"""<div class="hero-banner">
-            <h2>🏢 {company['ad']} — İhale Uygunluk ve Otomasyon Paneli</h2>
-            <p>Şirket profilinize göre uygun ihaleler otomatik puanlanır, eksik belgeler listelenir ve takip süreciniz tek ekrandan yönetilir.</p>
+        f"""<div class="hero-card">
+            <span class="hero-pill">Şirket Portalı · Aktif Oturum</span>
+            <h2>{company['ad']}</h2>
+            <p>Profilinize göre tüm aktif ihaleler otomatik puanlanır; eksik belgeler, kritik engeller ve takip süreciniz tek ekrandan yönetilir.</p>
         </div>""",
         unsafe_allow_html=True,
     )
 else:
     st.markdown(
-        """<div class="hero-banner">
-            <h2>📑 İhale Bot — Akıllı Kamu İhale Analiz ve Uygunluk Platformu</h2>
+        """<div class="hero-card">
+            <span class="hero-pill">İhale Bot · Karar Destek ve Otomasyon</span>
+            <h2>Kamu İhale Analiz ve Şirket Uygunluk Platformu</h2>
             <p>Sol menüden şirket kaydı oluşturup giriş yaparak firmanıza en uygun ihaleleri, eksik belgelerinizi ve otomatik bildirim kurallarınızı yönetebilirsiniz.</p>
         </div>""",
         unsafe_allow_html=True,
