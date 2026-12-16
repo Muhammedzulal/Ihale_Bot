@@ -830,7 +830,7 @@ with tab_fiyat:
         ev_fiyat = evaluate_price_models(df_fiyat)
         k1, k2, k3, k4 = st.columns(4)
         k1.metric("Sonuç kaydı", ozet["kayit_sayisi"])
-        k2.metric("Ortalama kırım", f"%{ozet['ortalama_kirim']:.1f}")
+        k2.metric("Ortalama kırım", f"%{ozet['ortalama_kirim_orani']:.1f}")
         k3.metric("Ort. teklif sayısı", f"{ozet['ortalama_teklif_sayisi']:.1f}")
         k4.metric("Toplam kamu tasarrufu", fmt_tl(ozet["toplam_tasarruf"]))
 
@@ -843,7 +843,7 @@ with tab_fiyat:
         fig_k.update_layout(showlegend=False)
         g1.plotly_chart(fig_style(fig_k, 360), width="stretch")
 
-        corr = ozet.get("rekabet_korelasyonu")
+        corr = ozet.get("teklif_kirim_korelasyon")
         corr_txt = f" (r = {corr:.2f})" if corr is not None else ""
         fig_sc = px.scatter(
             df_fiyat, x="teklif_sayisi", y="kirim_orani", color="ihale_turu",
