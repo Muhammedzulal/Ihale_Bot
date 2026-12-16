@@ -812,7 +812,7 @@ with tab_sartname:
 
 # ------------------------------------------------------------------ 7. FİYAT & KIRIM PROTOTİPİ (EKAP)
 with tab_fiyat:
-    from ihalebot.analysis.price import DEFAULT_SAMPLE_CSV, PriceModel, evaluate_price_models, load_results_csv, summarize_results
+    from ihalebot.analysis.price import DEFAULT_RESULTS_CSV, PriceModel, evaluate_price_models, load_results_csv, summarize_results
 
     st.markdown(
         "EKAP sonuç ilanları (yaklaşık maliyet, sözleşme bedeli, teklif sayısı) üzerinden "
@@ -821,7 +821,7 @@ with tab_fiyat:
     up_csv = st.file_uploader("Kendi EKAP sonuç CSV dosyanızı yükleyin (isteğe bağlı)", type=["csv"], key="ekap_csv")
     df_fiyat = None
     try:
-        df_fiyat = load_results_csv(up_csv.read() if up_csv else DEFAULT_SAMPLE_CSV)
+        df_fiyat = load_results_csv(up_csv.read() if up_csv else DEFAULT_RESULTS_CSV)
     except Exception as e:  # noqa: BLE001
         st.error(f"Fiyat verisi yüklenemedi: {e}")
 
