@@ -19,6 +19,7 @@ RUN pip install --upgrade pip \
 
 COPY ihalebot ./ihalebot
 COPY api ./api
+COPY web ./web
 COPY dashboard ./dashboard
 COPY config ./config
 COPY data/ornek ./data/ornek

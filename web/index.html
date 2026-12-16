@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>İhale Bot · Şirket İhale Uygunluk Platformu</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sol Navigasyon -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">İB</div>
+        <div class="brand-text">
+          <h1>İhale Bot</h1>
+          <span>Akıllı Uygunluk &amp; Otomasyon</span>
+        </div>
+      </div>
+
+      <div>
+        <div class="nav-group-label">Çalışma Alanı</div>
+        <nav class="nav-list" id="nav-primary">
+          <button class="nav-btn active" data-view="overview"><i data-lucide="layout-dashboard"></i>Genel Bakış</button>
+          <button class="nav-btn" data-view="matches"><i data-lucide="target"></i>Şirketime Uygun <span class="nav-badge hidden" id="badge-matches">0</span></button>
+          <button class="nav-btn" data-view="tenders"><i data-lucide="file-search"></i>Tüm İhaleler</button>
+          <button class="nav-btn" data-view="kanban"><i data-lucide="kanban"></i>Takip Panosu <span class="nav-badge hidden" id="badge-kanban">0</span></button>
+        </nav>
+      </div>
+
+      <div>
+        <div class="nav-group-label">Yapay Zekâ &amp; Analiz</div>
+        <nav class="nav-list">
+          <button class="nav-btn" data-view="spec"><i data-lucide="file-up"></i>Şartname Analizi</button>
+          <button class="nav-btn" data-view="anomalies"><i data-lucide="shield-alert"></i>Risk &amp; Anomali</button>
+          <button class="nav-btn" data-view="price"><i data-lucide="trending-down"></i>Fiyat &amp; Kırım</button>
+        </nav>
+      </div>
+
+      <div>
+        <div class="nav-group-label">Hesap &amp; Otomasyon</div>
+        <nav class="nav-list">
+          <button class="nav-btn" data-view="profile"><i data-lucide="building-2"></i>Şirket Profili &amp; Kurallar</button>
+        </nav>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="company-pill-card" id="sidebar-account"></div>
+      </div>
+    </aside>
+
+    <!-- Ana İçerik -->
+    <div class="main">
+      <header class="topbar">
+        <div class="topbar-title">
+          <h2 id="view-title">Genel Bakış</h2>
+          <p id="view-subtitle">Kamu ihaleleri, şirket uygunluk skorları ve canlı analitik özeti</p>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-sm" id="btn-refresh-data" title="ilan.gov.tr'den yeni ihaleleri arka planda çek">
+            <i data-lucide="refresh-cw" style="width:15px;height:15px;"></i> Canlı Güncelle
+          </button>
+          <button class="theme-toggle" id="btn-theme">
+            <span id="theme-icon">🌙</span>
+            <span id="theme-label">Gece Modu</span>
+          </button>
+          <button class="btn btn-primary btn-sm" id="btn-auth-open">Giriş / Kayıt</button>
+        </div>
+      </header>
+
+      <main class="content" id="view-root"></main>
+    </div>
+  </div>
+
+  <!-- İhale Detay Çekmecesi (Slide-over Drawer) -->
+  <div class="drawer-backdrop" id="drawer-backdrop"></div>
+  <aside class="drawer" id="detail-drawer">
+    <div class="drawer-head">
+      <div>
+        <div class="pill pill-accent" id="drawer-tag">İhale Detayı</div>
+      </div>
+      <button class="btn btn-sm" id="drawer-close">✕ Kapat</button>
+    </div>
+    <div class="drawer-body" id="drawer-body"></div>
+  </aside>
+
+  <!-- Giriş / Kayıt Modalı -->
+  <div class="modal-backdrop" id="auth-modal">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;">
+        <h3 style="font-size:1.15rem;font-weight:700;">Şirket Hesabı</h3>
+        <button class="btn btn-sm" id="auth-close">✕</button>
+      </div>
+      <div class="modal-tabs">
+        <button id="tab-btn-login" class="active" type="button">Giriş Yap</button>
+        <button id="tab-btn-register" type="button">Şirket Kaydı</button>
+      </div>
+
+      <form id="form-login" style="display:flex;flex-direction:column;gap:0.85rem;">
+        <div class="field">
+          <label>E-posta</label>
+          <input class="input" type="email" id="login-email" placeholder="ihale@sirketiniz.com" required />
+        </div>
+        <div class="field">
+          <label>Şifre</label>
+          <input class="input" type="password" id="login-pass" placeholder="••••••" required />
+        </div>
+        <button class="btn btn-primary" type="submit" style="width:100%;margin-top:0.25rem;">Giriş Yap</button>
+      </form>
+
+      <form id="form-register" class="hidden" style="display:flex;flex-direction:column;gap:0.8rem;">
+        <div class="field">
+          <label>Şirket Ünvanı</label>
+          <input class="input" type="text" id="reg-name" placeholder="Örn: Anadolu Demir Çelik A.Ş." required />
+        </div>
+        <div class="field">
+          <label>E-posta</label>
+          <input class="input" type="email" id="reg-email" placeholder="ihale@sirketiniz.com" required />
+        </div>
+        <div class="field">
+          <label>Şifre (en az 6 karakter)</label>
+          <input class="input" type="password" id="reg-pass" minlength="6" placeholder="••••••" required />
+        </div>
+        <div class="field">
+          <label>Faaliyet Anahtar Kelimeleri (virgülle)</label>
+          <input class="input" type="text" id="reg-keywords" placeholder="yazılım, demir, çelik, sunucu" />
+        </div>
+        <button class="btn btn-primary" type="submit" style="width:100%;margin-top:0.25rem;">Hesap Oluştur ve Başla</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

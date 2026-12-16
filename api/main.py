@@ -8,10 +8,13 @@ from __future__ import annotations
 import json
 import threading
 from datetime import datetime
+from pathlib import Path
 from typing import Optional
 
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from ihalebot import config, db
@@ -42,6 +45,18 @@ app.add_middleware(
 _JOB_LOCK = threading.Lock()
 _JOB_RUNNING = False
 _MATCHER = EligibilityMatcher()
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+
+if WEB_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
+
+
+@app.get("/", include_in_schema=False)
+def web_index():
+    index_file = WEB_DIR / "index.html"
+    if index_file.exists():
+        return FileResponse(str(index_file))
+    return {"mesaj": "İhale Bot API çalışıyor. Belgeler için /docs adresine gidin."}
 
 
 class FiyatTahminIstek(BaseModel):
@@ -181,10 +196,13 @@ def sirket_profil_update(body: ProfileUpdateRequest, company: dict = Depends(get
 
 @app.get("/sirket/uygun-ihaleler", tags=["sirket"])
 def sirket_uygun_ihaleler(
+    q: Optional[str] = None,
+    il: Optional[str] = None,
+    tur: Optional[str] = None,
     min_uygunluk: int = Query(0, ge=0, le=100),
     karar: Optional[str] = Query(None, pattern="^(Uygun|Koşullu Uygun|Uygun Değil)$"),
     sadece_aktif: bool = True,
-    limit: int = Query(50, ge=1, le=200),
+    limit: int = Query(60, ge=1, le=200),
     company: dict = Depends(get_current_company),
 ):
     """Giriş yapan şirketin profiline göre ihaleleri uygunluk skoruyla sıralar."""
@@ -194,10 +212,22 @@ def sirket_uygun_ihaleler(
                         a.tahmini_kategori, a.kategori_guven, a.gereksinimler, a.risk_skoru, a.risk_seviye,
                         a.anomali_mi
                  FROM ihaleler i LEFT JOIN analizler a ON a.ihale_id = i.id"""
-        params: list = []
+        where, params = [], []
         if sadece_aktif:
-            sql += " WHERE i.ihale_tarihi >= ?"
+            where.append("i.ihale_tarihi >= ?")
             params.append(datetime.now().strftime("%Y-%m-%d %H:%M"))
+        if q:
+            where.append("(tr_lower(i.baslik) LIKE ? OR tr_lower(i.kurum) LIKE ? OR tr_lower(i.konu) LIKE ?)")
+            qp = f"%{db._sql_tr_lower(q)}%"
+            params.extend([qp, qp, qp])
+        if il:
+            where.append("i.il = ?")
+            params.append(il)
+        if tur:
+            where.append("i.ihale_turu = ?")
+            params.append(tur)
+        if where:
+            sql += " WHERE " + " AND ".join(where)
         rows = [db._decode(r) for r in conn.execute(sql, params).fetchall()]
 
     ranked = _MATCHER.rank_tenders(company, rows, min_score=min_uygunluk, limit=len(rows))
@@ -496,10 +526,21 @@ def bildirim_onizleme(limit: int = Query(10, ge=1, le=100)):
 @app.post("/bildirimler/test", tags=["bildirimler"])
 def bildirim_test(
     kanal: str = Query("telegram", pattern="^(telegram|email)$"),
+    company: Optional[dict] = Depends(get_optional_company),
     _: None = Depends(require_admin_or_key),
 ):
     from ihalebot.notify import send_test_notification
     try:
-        return send_test_notification(kanal=kanal)
+        cid = company.get("telegram_chat_id") if company else None
+        return send_test_notification(kanal=kanal, chat_id=cid)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, str(e)) from e
+
+
+@app.get("/bildirimler/bot-durum", tags=["bildirimler"])
+def bildirim_bot_durum(company: dict = Depends(get_current_company)):
+    from ihalebot.notify import discover_telegram_chat_id
+    try:
+        return discover_telegram_chat_id()
     except Exception as e:  # noqa: BLE001
         raise HTTPException(400, str(e)) from e

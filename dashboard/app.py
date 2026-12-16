@@ -190,8 +190,13 @@ CUSTOM_CSS = f"""
     .stButton > button, .stDownloadButton > button, [data-testid="stFormSubmitButton"] > button {{
         border-radius: 12px !important;
         font-weight: 600 !important;
+        background-color: {T['surface']} !important;
+        color: {T['text']} !important;
         border: 1px solid {T['border']} !important;
         transition: all 0.16s ease !important;
+    }}
+    .stButton > button p, .stDownloadButton > button p, [data-testid="stFormSubmitButton"] > button p {{
+        color: inherit !important;
     }}
     .stButton > button[kind="primary"], [data-testid="stFormSubmitButton"] > button[kind="primary"] {{
         background-color: {T['accent']} !important;
@@ -207,17 +212,35 @@ CUSTOM_CSS = f"""
         border: 1px solid {T['border']} !important;
         border-radius: 14px !important;
     }}
+    [data-testid="stExpander"] summary, [data-testid="stExpander"] summary * {{
+        color: {T['text']} !important;
+    }}
     [data-testid="stForm"] {{
         background: {T['surface']} !important;
         border: 1px solid {T['border']} !important;
         border-radius: 16px !important;
         padding: 1.1rem 1.25rem !important;
     }}
-    input, textarea, [data-baseweb="select"] > div {{
+    input, textarea, [data-baseweb="select"] > div, [data-baseweb="input"] > div {{
         border-radius: 11px !important;
         background-color: {T['surface_alt']} !important;
         color: {T['text']} !important;
         border-color: {T['border']} !important;
+    }}
+    [data-baseweb="popover"] ul, [data-baseweb="menu"] {{
+        background-color: {T['surface']} !important;
+        color: {T['text']} !important;
+    }}
+    [data-baseweb="popover"] li, [data-baseweb="menu"] li {{
+        color: {T['text']} !important;
+    }}
+    [data-testid="stAlert"] {{
+        background-color: {T['surface']} !important;
+        border: 1px solid {T['border']} !important;
+        border-radius: 14px !important;
+    }}
+    [data-testid="stAlert"] * {{
+        color: {T['text']} !important;
     }}
 
     /* Rozetler */

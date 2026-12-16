@@ -159,6 +159,10 @@ def test_company_portal_api_end_to_end(tmp_db, monkeypatch):
 
     client = TestClient(app)
 
+    # Modern web arayüzü kök dizinden sunulmalı
+    root_res = client.get("/")
+    assert root_res.status_code == 200 and "İhale Bot" in root_res.text
+
     # Yetkisiz arka plan görevi engellenmeli
     assert client.post("/gorevler/calistir").status_code == 403
 

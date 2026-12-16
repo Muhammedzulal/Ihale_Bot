@@ -20,9 +20,10 @@ copy .env.example .env    # IHALEBOT_SECRET_KEY ve bildirim bilgilerini doldurun
 docker compose up -d --build
 ```
 
-* **Web Paneli (Şirket Portalı):** `http://localhost:8501`
+* **Modern Web Arayüzü (Önerilen — Gece/Gündüz Modu, Kanban, Detay Çekmecesi):** `http://localhost:8000`
 * **REST API & Swagger:** `http://localhost:8000/docs`
-* **Scheduler:** 6 saatte bir `collect + analyze + notify + notify_companies` çalıştırır.
+* **Streamlit Analiz Paneli:** `http://localhost:8501`
+* **Scheduler & Telegram Bot:** 6 saatte bir otomatik toplama/analiz/bildirim + `/help`, `/ara`, `/uygun`, `/istatistik` komutları.
 
 ## Şirket Portalı & Uygunluk Otomasyonu (v2.0)
 
