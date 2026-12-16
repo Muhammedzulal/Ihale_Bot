@@ -68,11 +68,18 @@ def cmd_notify(a):
 def run_once(pages: int = 10, mode: str = "requests") -> dict:
     from .analysis import run_analysis
     from .collector import collect
-    from .notify import notify
+    from .notify import notify, notify_companies
     c = collect(max_pages=pages, mode=mode)
+    yeni_idler = c.pop("yeni_idler")
     an = run_analysis(retrain=True) if c["yeni"] else {"atlandi": "yeni kayıt yok"}
-    n = notify(ids=c.pop("yeni_idler")) if c["yeni"] else {"gonderilen": 0}
-    return {"toplama": c, "analiz": an, "bildirim": {k: v for k, v in n.items() if k != "onizleme"}}
+    n = notify(ids=yeni_idler) if c["yeni"] else {"gonderilen": 0}
+    nc = notify_companies(ids=yeni_idler) if c["yeni"] else {"gonderilen": 0}
+    return {
+        "toplama": c,
+        "analiz": an,
+        "bildirim": {k: v for k, v in n.items() if k != "onizleme"},
+        "sirket_bildirim": {k: v for k, v in nc.items() if k != "onizleme"},
+    }
 
 
 def cmd_run(a):

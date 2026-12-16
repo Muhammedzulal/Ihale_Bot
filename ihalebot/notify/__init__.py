@@ -58,7 +58,7 @@ def matches(rec: dict, rule: dict) -> bool:
     return True
 
 
-def format_message(rec: dict, rule_name: str, html: bool = True) -> str:
+def format_message(rec: dict, rule_name: str, html: bool = True, uygunluk: dict | None = None) -> str:
     if html:
         from html import escape
         rec = {k: escape(v) if isinstance(v, str) else v for k, v in rec.items()}
@@ -70,6 +70,10 @@ def format_message(rec: dict, rule_name: str, html: bool = True) -> str:
         f"📂 {rec.get('ihale_turu') or '-'} / {rec.get('alt_kategori') or rec.get('tahmini_kategori') or '-'}",
         f"📅 İhale tarihi: {rec.get('ihale_tarihi') or '-'}   IKN: {rec.get('ikn') or '-'}",
     ]
+    if uygunluk:
+        lines.append(f"🎯 Şirket uygunluğu: {b(str(uygunluk['uygunluk_skoru']) + '/100')} ({uygunluk['karar']})")
+        if uygunluk.get("eksik_belgeler"):
+            lines.append(f"📋 Eksik belgeler: {', '.join(uygunluk['eksik_belgeler'][:3])}")
     if rec.get("risk_skoru") is not None:
         lines.append(f"⚠️ Katılım zorluğu: {rec.get('risk_seviye')} ({rec['risk_skoru']:.0f}/100)")
     if rec.get("gereksinimler"):
@@ -170,12 +174,13 @@ def send_test_notification(kanal: str = "telegram", chat_id: str | None = None) 
     raise ValueError(f"Desteklenmeyen bildirim kanalı: {kanal}")
 
 
-def send_email(subject: str, body: str) -> None:
+def send_email(subject: str, body: str, to_addr: str | None = None) -> None:
     config.reload_env()
-    if not (config.SMTP_HOST and config.MAIL_TO):
-        raise RuntimeError("SMTP_HOST / MAIL_TO tanımlı değil (.env dosyasını kontrol edin)")
+    recipient = to_addr or config.MAIL_TO
+    if not (config.SMTP_HOST and recipient):
+        raise RuntimeError("SMTP_HOST / alıcı e-posta tanımlı değil (.env dosyasını veya şirket profilini kontrol edin)")
     msg = MIMEText(body, "plain", "utf-8")
-    msg["Subject"], msg["From"], msg["To"] = subject, config.SMTP_USER or config.MAIL_TO, config.MAIL_TO
+    msg["Subject"], msg["From"], msg["To"] = subject, config.SMTP_USER or recipient, recipient
     with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=30) as s:
         s.starttls()
         if config.SMTP_USER:
@@ -237,4 +242,89 @@ def notify(ids: list[str] | None = None, dry_run: bool = False, limit: int | Non
                         if limit is not None and errors >= 3 and sent == 0:
                             stop = True
                             break
+    return {"gonderilen": sent, "eslesen": matched, "hata": errors, "onizleme": preview}
+
+
+def notify_companies(ids: list[str] | None = None, dry_run: bool = False, limit: int | None = None) -> dict:
+    """Kayıtlı şirketlerin veri tabanındaki kurallarına ve uygunluk skorlarına göre bildirim gönderir."""
+    from ..services.matcher import EligibilityMatcher
+
+    config.reload_env()
+    matcher = EligibilityMatcher()
+    sent, errors, matched, preview = 0, 0, 0, []
+    stop = False
+
+    with db.connect() as conn:
+        comp_repo = db.CompanyRepository(conn)
+        rule_repo = db.RuleRepository(conn)
+        active_rules = rule_repo.list_all_active()
+        if not active_rules:
+            return {"gonderilen": 0, "eslesen": 0, "hata": 0, "onizleme": []}
+
+        companies_by_id = {c["id"]: c for c in comp_repo.list_active()}
+        if ids is None:
+            ids = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT id FROM ihaleler WHERE ihale_tarihi >= ?",
+                    (datetime.now().strftime("%Y-%m-%d %H:%M"),),
+                )
+            ]
+
+        for iid in ids:
+            if stop:
+                break
+            rec = db.get_ihale(conn, iid)
+            if not rec:
+                continue
+            for rule in active_rules:
+                if stop or not matches(rec, rule):
+                    continue
+                company = companies_by_id.get(rule["sirket_id"])
+                if not company:
+                    continue
+                match_res = matcher.evaluate(company, rec).to_dict()
+                if match_res["uygunluk_skoru"] < int(rule.get("min_uygunluk", 0)):
+                    continue
+
+                kural_key = f"sirket:{company['id']}:{rule['ad']}"
+                for kanal in rule.get("kanallar") or ["telegram"]:
+                    if db.already_notified(conn, iid, kanal, kural_key):
+                        continue
+                    matched += 1
+                    if dry_run:
+                        if limit is None or len(preview) < limit:
+                            preview.append({
+                                "sirket_id": company["id"],
+                                "sirket": company["ad"],
+                                "ihale_id": iid,
+                                "kanal": kanal,
+                                "kural": rule["ad"],
+                                "uygunluk_skoru": match_res["uygunluk_skoru"],
+                                "baslik": rec.get("baslik"),
+                                "mesaj": format_message(rec, f"{company['ad']} · {rule['ad']}", False, match_res),
+                            })
+                        continue
+                    try:
+                        if kanal == "telegram":
+                            if sent > 0:
+                                time.sleep(0.3)
+                            send_telegram(
+                                format_message(rec, rule["ad"], html=True, uygunluk=match_res),
+                                chat_id=company.get("telegram_chat_id") or None,
+                            )
+                        elif kanal == "email":
+                            send_email(
+                                f"[İhale Bot · %{match_res['uygunluk_skoru']} Uygun] {rec['baslik'][:70]}",
+                                format_message(rec, rule["ad"], html=False, uygunluk=match_res),
+                                to_addr=company.get("bildirim_eposta") or company.get("eposta"),
+                            )
+                        db.mark_notified(conn, iid, kanal, kural_key)
+                        sent += 1
+                        if limit is not None and sent >= limit:
+                            stop = True
+                            break
+                    except Exception as e:  # noqa: BLE001
+                        errors += 1
+                        log.warning("Şirket bildirimi gönderilemedi (sirket=%s, kanal=%s): %s", company["id"], kanal, e)
     return {"gonderilen": sent, "eslesen": matched, "hata": errors, "onizleme": preview}

@@ -6,28 +6,261 @@ Belgeler:    http://127.0.0.1:8000/docs
 from __future__ import annotations
 
 import json
+import threading
+from datetime import datetime
 from typing import Optional
 
-from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 from ihalebot import config, db
+from ihalebot.auth import AuthError, auth_service
+from ihalebot.schemas import (
+    AnomalyFeedbackRequest,
+    LoginRequest,
+    ProfileUpdateRequest,
+    RegisterRequest,
+    RuleCreateRequest,
+    RuleUpdateRequest,
+    TrackingRequest,
+)
+from ihalebot.services.matcher import BELGE_SECENEKLERI, EligibilityMatcher
 
 app = FastAPI(
     title="İhale Bot API",
-    description="ilan.gov.tr ihale ilanlarının toplanması, analizi ve sorgulanması",
-    version="1.0.0",
+    description="Kamu ihale ilanlarının toplanması, NLP/ML analizi ve şirketlere özel ihale uygunluk platformu",
+    version="2.0.0",
 )
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=config.CORS_ORIGINS,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
+_JOB_LOCK = threading.Lock()
+_JOB_RUNNING = False
+_MATCHER = EligibilityMatcher()
+
+
+# ------------------------------------------------------------------ Kimlik Doğrulama Bağımlılıkları
+
+def _extract_bearer(authorization: Optional[str]) -> Optional[str]:
+    if not authorization:
+        return None
+    parts = authorization.split(" ", 1)
+    if len(parts) == 2 and parts[0].lower() == "bearer":
+        return parts[1].strip()
+    return None
+
+
+def get_optional_company(authorization: Optional[str] = Header(None)) -> Optional[dict]:
+    token = _extract_bearer(authorization)
+    if not token:
+        return None
+    try:
+        return auth_service.get_company_from_token(token)
+    except AuthError:
+        return None
+
+
+def get_current_company(authorization: Optional[str] = Header(None)) -> dict:
+    token = _extract_bearer(authorization)
+    if not token:
+        raise HTTPException(401, "Bu işlem için giriş yapmanız gerekiyor (Bearer token eksik)")
+    try:
+        company = auth_service.get_company_from_token(token)
+    except AuthError as e:
+        raise HTTPException(401, str(e)) from e
+    if not company:
+        raise HTTPException(401, "Şirket hesabı bulunamadı")
+    return company
+
+
+def require_admin_or_key(
+    x_api_key: Optional[str] = Header(None),
+    company: Optional[dict] = Depends(get_optional_company),
+) -> None:
+    if config.ADMIN_API_KEY and x_api_key == config.ADMIN_API_KEY:
+        return
+    if company and company.get("rol") == "admin":
+        return
+    # Eğer ADMIN_API_KEY tanımlı değilse yerel geliştirme / giriş yapmış kullanıcıya izin ver
+    if not config.ADMIN_API_KEY and company is not None:
+        return
+    raise HTTPException(403, "Yönetici yetkisi veya geçerli X-API-Key gerekiyor")
+
+
+# ------------------------------------------------------------------ Sistem & Genel
 
 @app.get("/saglik", tags=["sistem"])
 def saglik():
     with db.connect() as conn:
         n = conn.execute("SELECT COUNT(*) FROM ihaleler").fetchone()[0]
+        sirket_sayisi = conn.execute("SELECT COUNT(*) FROM sirketler WHERE aktif=1").fetchone()[0]
         son = conn.execute("SELECT * FROM calisma_log ORDER BY id DESC LIMIT 1").fetchone()
-    return {"durum": "ok", "kayit": n, "son_calisma": dict(son) if son else None}
+    return {
+        "durum": "ok",
+        "surum": "2.0.0",
+        "kayit": n,
+        "sirket_sayisi": sirket_sayisi,
+        "gorev_calisiyor": _JOB_RUNNING,
+        "son_calisma": dict(son) if son else None,
+    }
 
+
+@app.get("/belge-katalogu", tags=["sistem"])
+def belge_katalogu():
+    """Şirket profilinde seçilebilecek belge/sertifika kodları ve adları."""
+    return {"belgeler": BELGE_SECENEKLERI}
+
+
+# ------------------------------------------------------------------ Kimlik Doğrulama (Şirketler)
+
+@app.post("/auth/kayit", tags=["kimlik"])
+def auth_kayit(body: RegisterRequest):
+    try:
+        sirket, token = auth_service.register(
+            ad=body.ad,
+            eposta=body.eposta,
+            sifre=body.sifre,
+            vergi_no=body.vergi_no,
+            iller=body.iller,
+            turler=body.turler,
+            kategoriler=body.kategoriler,
+            anahtar_kelimeler=body.anahtar_kelimeler,
+            belgeler=body.belgeler,
+            max_is_deneyim_orani=body.max_is_deneyim_orani,
+            yerli_istekli=body.yerli_istekli,
+            numune_verebilir=body.numune_verebilir,
+            mali_yeterlik_var=body.mali_yeterlik_var,
+            max_risk=body.max_risk,
+            telegram_chat_id=body.telegram_chat_id,
+            bildirim_eposta=body.bildirim_eposta,
+        )
+    except AuthError as e:
+        raise HTTPException(400, str(e)) from e
+    return {"sirket": sirket, "token": token, "token_type": "bearer"}
+
+
+@app.post("/auth/giris", tags=["kimlik"])
+def auth_giris(body: LoginRequest):
+    try:
+        sirket, token = auth_service.login(body.eposta, body.sifre)
+    except AuthError as e:
+        raise HTTPException(401, str(e)) from e
+    return {"sirket": sirket, "token": token, "token_type": "bearer"}
+
+
+@app.get("/auth/ben", tags=["kimlik"])
+def auth_ben(company: dict = Depends(get_current_company)):
+    return company
+
+
+# ------------------------------------------------------------------ Şirket Profili, Uygunluk & Takip
+
+@app.get("/sirket/profil", tags=["sirket"])
+def sirket_profil_get(company: dict = Depends(get_current_company)):
+    return company
+
+
+@app.put("/sirket/profil", tags=["sirket"])
+def sirket_profil_update(body: ProfileUpdateRequest, company: dict = Depends(get_current_company)):
+    with db.connect() as conn:
+        updated = db.CompanyRepository(conn).update_profile(company["id"], body.model_dump(exclude_none=True))
+    return updated
+
+
+@app.get("/sirket/uygun-ihaleler", tags=["sirket"])
+def sirket_uygun_ihaleler(
+    min_uygunluk: int = Query(0, ge=0, le=100),
+    karar: Optional[str] = Query(None, pattern="^(Uygun|Koşullu Uygun|Uygun Değil)$"),
+    sadece_aktif: bool = True,
+    limit: int = Query(50, ge=1, le=200),
+    company: dict = Depends(get_current_company),
+):
+    """Giriş yapan şirketin profiline göre ihaleleri uygunluk skoruyla sıralar."""
+    with db.connect() as conn:
+        sql = """SELECT i.id, i.ilan_no, i.ikn, i.baslik, i.kurum, i.il, i.ilce, i.yayin_tarihi, i.ihale_tarihi,
+                        i.ihale_turu, i.ihale_usulu, i.kategori, i.alt_kategori, i.konu, i.url,
+                        a.tahmini_kategori, a.kategori_guven, a.gereksinimler, a.risk_skoru, a.risk_seviye,
+                        a.anomali_mi
+                 FROM ihaleler i LEFT JOIN analizler a ON a.ihale_id = i.id"""
+        params: list = []
+        if sadece_aktif:
+            sql += " WHERE i.ihale_tarihi >= ?"
+            params.append(datetime.now().strftime("%Y-%m-%d %H:%M"))
+        rows = [db._decode(r) for r in conn.execute(sql, params).fetchall()]
+
+    ranked = _MATCHER.rank_tenders(company, rows, min_score=min_uygunluk, limit=len(rows))
+    if karar:
+        ranked = [r for r in ranked if r["uygunluk"]["karar"] == karar]
+    # Büyük metin alanlarını listeden çıkar
+    for r in ranked:
+        r.pop("konu", None)
+        r.pop("gereksinimler", None)
+    return {"toplam": len(ranked), "kayitlar": ranked[:limit]}
+
+
+@app.get("/sirket/takip", tags=["sirket"])
+def sirket_takip_liste(durum: Optional[str] = None, company: dict = Depends(get_current_company)):
+    with db.connect() as conn:
+        return {"kayitlar": db.TrackingRepository(conn).list_for_company(company["id"], durum=durum)}
+
+
+@app.post("/sirket/takip", tags=["sirket"])
+def sirket_takip_ekle(body: TrackingRequest, company: dict = Depends(get_current_company)):
+    with db.connect() as conn:
+        ihale = db.get_ihale(conn, body.ihale_id)
+        if not ihale:
+            raise HTTPException(404, "İhale bulunamadı")
+        match_res = _MATCHER.evaluate(company, ihale)
+        rec = db.TrackingRepository(conn).upsert(
+            company["id"], body.ihale_id, body.durum, body.notlar, float(match_res.uygunluk_skoru)
+        )
+    return rec
+
+
+@app.delete("/sirket/takip/{ihale_id}", tags=["sirket"])
+def sirket_takip_sil(ihale_id: str, company: dict = Depends(get_current_company)):
+    with db.connect() as conn:
+        ok = db.TrackingRepository(conn).delete(company["id"], ihale_id)
+    if not ok:
+        raise HTTPException(404, "Takip kaydı bulunamadı")
+    return {"durum": "silindi", "ihale_id": ihale_id}
+
+
+@app.get("/sirket/kurallar", tags=["sirket"])
+def sirket_kurallar_liste(company: dict = Depends(get_current_company)):
+    with db.connect() as conn:
+        return {"kurallar": db.RuleRepository(conn).list_for_company(company["id"])}
+
+
+@app.post("/sirket/kurallar", tags=["sirket"])
+def sirket_kurallar_ekle(body: RuleCreateRequest, company: dict = Depends(get_current_company)):
+    with db.connect() as conn:
+        return db.RuleRepository(conn).create(company["id"], body.model_dump())
+
+
+@app.put("/sirket/kurallar/{rule_id}", tags=["sirket"])
+def sirket_kurallar_guncelle(rule_id: int, body: RuleUpdateRequest, company: dict = Depends(get_current_company)):
+    with db.connect() as conn:
+        rec = db.RuleRepository(conn).update(rule_id, company["id"], body.model_dump(exclude_none=True))
+    if not rec:
+        raise HTTPException(404, "Bildirim kuralı bulunamadı")
+    return rec
+
+
+@app.delete("/sirket/kurallar/{rule_id}", tags=["sirket"])
+def sirket_kurallar_sil(rule_id: int, company: dict = Depends(get_current_company)):
+    with db.connect() as conn:
+        ok = db.RuleRepository(conn).delete(rule_id, company["id"])
+    if not ok:
+        raise HTTPException(404, "Bildirim kuralı bulunamadı")
+    return {"durum": "silindi", "id": rule_id}
+
+
+# ------------------------------------------------------------------ İhaleler & Analiz
 
 @app.get("/ihaleler", tags=["ihaleler"])
 def ihaleler(
@@ -50,15 +283,23 @@ def ihaleler(
 
 
 @app.get("/ihaleler/{ihale_id}", tags=["ihaleler"])
-def ihale_detay(ihale_id: str, metin: bool = False):
+def ihale_detay(
+    ihale_id: str,
+    metin: bool = False,
+    company: Optional[dict] = Depends(get_optional_company),
+):
     with db.connect() as conn:
         rec = db.get_ihale(conn, ihale_id)
+        fb = db.FeedbackRepository(conn).summary_for_ihale(ihale_id) if rec else {}
     if not rec:
         raise HTTPException(404, "İhale bulunamadı")
     if not metin:
         rec.pop("metin", None)
     from ihalebot.analysis.requirements import summary_lines
     rec["gereksinim_ozeti"] = summary_lines(rec.get("gereksinimler") or {})
+    rec["anomali_geri_bildirim"] = fb
+    if company:
+        rec["uygunluk"] = _MATCHER.evaluate(company, rec).to_dict()
     return rec
 
 
@@ -90,6 +331,23 @@ def anomaliler(limit: int = Query(100, le=1000)):
     return out
 
 
+@app.post("/anomaliler/{ihale_id}/geri-bildirim", tags=["analiz"])
+def anomali_geri_bildirim(
+    ihale_id: str,
+    body: AnomalyFeedbackRequest,
+    company: Optional[dict] = Depends(get_optional_company),
+):
+    with db.connect() as conn:
+        if not db.get_ihale(conn, ihale_id):
+            raise HTTPException(404, "İhale bulunamadı")
+        return db.FeedbackRepository(conn).add(
+            ihale_id=ihale_id,
+            etiket=body.etiket,
+            sirket_id=company["id"] if company else None,
+            aciklama=body.aciklama,
+        )
+
+
 @app.get("/model/metrikler", tags=["analiz"])
 def model_metrikleri():
     p = config.REPORT_DIR / "metrics.json"
@@ -99,27 +357,59 @@ def model_metrikleri():
 
 
 @app.post("/sartname/analiz", tags=["analiz"])
-async def sartname_analiz(dosya: UploadFile = File(..., description="PDF, DOCX, HTML veya TXT")):
+async def sartname_analiz(
+    dosya: UploadFile = File(..., description="PDF, DOCX, HTML veya TXT"),
+    company: Optional[dict] = Depends(get_optional_company),
+):
     from ihalebot.analysis import analyze_text
     from ihalebot.collector.documents import extract_text
     data = await dosya.read()
     try:
         text = extract_text(data, dosya.filename or "dosya.txt")
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, str(e)) from e
     if not text.strip():
         raise HTTPException(422, "Dosyadan metin çıkarılamadı (taranmış PDF olabilir)")
     res = analyze_text(text)
+    if company:
+        fake_tender = {
+            "id": "sartname",
+            "baslik": dosya.filename or "",
+            "konu": text[:2000],
+            "tahmini_kategori": res.get("tahmini_kategori"),
+            "gereksinimler": res.get("gereksinimler") or {},
+        }
+        res["uygunluk"] = _MATCHER.evaluate(company, fake_tender).to_dict()
     res["metin_uzunlugu"] = len(text)
     res["metin_onizleme"] = text[:1500]
     return res
 
 
-@app.post("/gorevler/calistir", tags=["sistem"])
-def calistir(background: BackgroundTasks, sayfa: int = Query(5, ge=1, le=100)):
-    """Toplama + analiz + bildirim işini arka planda başlatır."""
+# ------------------------------------------------------------------ Arka Plan Görevleri & Bildirimler
+
+def _run_guarded(sayfa: int) -> None:
+    global _JOB_RUNNING
     from ihalebot.__main__ import run_once
-    background.add_task(run_once, sayfa)
+    try:
+        run_once(sayfa)
+    finally:
+        with _JOB_LOCK:
+            _JOB_RUNNING = False
+
+
+@app.post("/gorevler/calistir", tags=["sistem"])
+def calistir(
+    background: BackgroundTasks,
+    sayfa: int = Query(5, ge=1, le=100),
+    _: None = Depends(require_admin_or_key),
+):
+    """Toplama + analiz + bildirim işini arka planda başlatır (çift çalışmaya karşı kilitli)."""
+    global _JOB_RUNNING
+    with _JOB_LOCK:
+        if _JOB_RUNNING:
+            raise HTTPException(409, "Bir toplama/analiz görevi zaten çalışıyor")
+        _JOB_RUNNING = True
+    background.add_task(_run_guarded, sayfa)
     return {"durum": "başlatıldı", "sayfa": sayfa}
 
 
@@ -144,9 +434,12 @@ def bildirim_onizleme(limit: int = Query(10, ge=1, le=100)):
 
 
 @app.post("/bildirimler/test", tags=["bildirimler"])
-def bildirim_test(kanal: str = Query("telegram", pattern="^(telegram|email)$")):
+def bildirim_test(
+    kanal: str = Query("telegram", pattern="^(telegram|email)$"),
+    _: None = Depends(require_admin_or_key),
+):
     from ihalebot.notify import send_test_notification
     try:
         return send_test_notification(kanal=kanal)
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, str(e)) from e

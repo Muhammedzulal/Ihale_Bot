@@ -1,4 +1,4 @@
-"""İhale Bot paneli (Streamlit).
+"""İhale Bot — Şirket Odaklı İhale Uygunluk ve Otomasyon Paneli (Streamlit).
 
 Çalıştırma:  streamlit run dashboard/app.py
 """
@@ -15,32 +15,98 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from ihalebot import config, db  # noqa: E402
 from ihalebot.analysis.requirements import summary_lines  # noqa: E402
+from ihalebot.auth import AuthError, auth_service  # noqa: E402
+from ihalebot.services.matcher import BELGE_SECENEKLERI, EligibilityMatcher  # noqa: E402
 
-st.set_page_config(page_title="İhale Bot", page_icon="📑", layout="wide")
+st.set_page_config(page_title="İhale Bot · Şirket İhale Platformu", page_icon="📑", layout="wide")
+
+# ------------------------------------------------------------------ Stil & Sabitler
+CUSTOM_CSS = """
+<style>
+    .block-container { padding-top: 1.5rem; padding-bottom: 2rem; }
+    .hero-banner {
+        background: linear-gradient(135deg, #0f2942 0%, #1d4e89 100%);
+        color: #ffffff;
+        padding: 1.25rem 1.5rem;
+        border-radius: 12px;
+        margin-bottom: 1.2rem;
+    }
+    .hero-banner h2 { margin: 0 0 0.3rem 0; color: #ffffff; font-size: 1.45rem; }
+    .hero-banner p { margin: 0; color: #dbeafe; font-size: 0.95rem; }
+    .badge {
+        display: inline-block;
+        padding: 0.22rem 0.65rem;
+        border-radius: 999px;
+        font-weight: 600;
+        font-size: 0.82rem;
+        margin-right: 0.35rem;
+    }
+    .badge-ok { background: #dcfce7; color: #166534; }
+    .badge-warn { background: #fef3c7; color: #92400e; }
+    .badge-err { background: #fee2e2; color: #991b1b; }
+    .badge-info { background: #dbeafe; color: #1e40af; }
+    .info-card {
+        border: 1px solid rgba(128,128,128,0.2);
+        border-radius: 10px;
+        padding: 1rem 1.15rem;
+        background: rgba(128,128,128,0.03);
+        margin-bottom: 0.75rem;
+    }
+</style>
+"""
+st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 
 SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
-TUR_RENK = {"Mal Alımı": SERIES[0], "Kiralama ve Hizmet Alımı": SERIES[1], "Yapım İşi": SERIES[2],
-            "Satış": SERIES[3], "Kiraya Verme": SERIES[4], "Belirtilmemiş": "#9c9c9c"}
+TUR_RENK = {
+    "Mal Alımı": SERIES[0],
+    "Kiralama ve Hizmet Alımı": SERIES[1],
+    "Yapım İşi": SERIES[2],
+    "Satış": SERIES[3],
+    "Kiraya Verme": SERIES[4],
+    "Belirtilmemiş": "#9c9c9c",
+}
 RISK_RENK = {"Düşük": "#008a17", "Orta": "#f2a600", "Yüksek": "#ec4647"}
+TAKIP_ETIKET = {
+    "inceleniyor": "🔍 İnceleniyor",
+    "hazirlaniyor": "📝 Teklif Hazırlanıyor",
+    "teklif_verildi": "📤 Teklif Verildi",
+    "katilinmayacak": "⛔ Katılınmayacak",
+    "kazanildi": "🏆 Kazanıldı",
+    "kaybedildi": "❌ Kaybedildi",
+}
+MATCHER = EligibilityMatcher()
 
 
-def fig_style(fig, h=340):
-    fig.update_layout(height=h, margin=dict(l=10, r=10, t=40, b=10), legend_title_text="",
-                      plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", font=dict(size=12))
+def fig_style(fig, h: int = 340):
+    fig.update_layout(
+        height=h,
+        margin=dict(l=10, r=10, t=40, b=10),
+        legend_title_text="",
+        plot_bgcolor="rgba(0,0,0,0)",
+        paper_bgcolor="rgba(0,0,0,0)",
+        font=dict(size=12),
+    )
     fig.update_xaxes(showgrid=False)
     fig.update_yaxes(gridcolor="rgba(128,128,128,0.15)")
     return fig
 
 
-@st.cache_data(ttl=300)
+def karar_badge_html(karar: str, skor: int | float) -> str:
+    cls = "badge-ok" if karar == "Uygun" else "badge-warn" if karar == "Koşullu Uygun" else "badge-err"
+    return f'<span class="badge {cls}">{karar} · %{int(round(skor))}</span>'
+
+
+@st.cache_data(ttl=180)
 def load_frame() -> pd.DataFrame:
     with db.connect() as conn:
         df = pd.read_sql_query(
             """SELECT i.id, i.ilan_no, i.ikn, i.baslik, i.kurum, i.il, i.ilce, i.yayin_tarihi, i.ihale_tarihi,
                       COALESCE(i.ihale_turu, 'Belirtilmemiş') AS ihale_turu, i.ihale_usulu, i.kategori,
-                      i.alt_kategori, i.url, a.tahmini_kategori, a.kategori_guven, a.risk_skoru, a.risk_seviye,
-                      a.anomali_mi, a.anomali_skoru
-               FROM ihaleler i LEFT JOIN analizler a ON a.ihale_id = i.id""", conn)
+                      i.alt_kategori, i.konu, i.url, a.tahmini_kategori, a.kategori_guven, a.gereksinimler,
+                      a.risk_skoru, a.risk_seviye, a.anomali_mi, a.anomali_skoru
+               FROM ihaleler i LEFT JOIN analizler a ON a.ihale_id = i.id""",
+            conn,
+        )
     df["yayin_tarihi"] = pd.to_datetime(df["yayin_tarihi"], errors="coerce")
     df["ihale_tarihi_dt"] = pd.to_datetime(df["ihale_tarihi"], errors="coerce")
     df["kalan_gun"] = (df["ihale_tarihi_dt"] - pd.Timestamp.now()).dt.days
@@ -52,14 +118,105 @@ def detail(iid: str) -> dict | None:
         return db.get_ihale(conn, iid)
 
 
+def get_current_company() -> dict | None:
+    cid = st.session_state.get("sirket_id")
+    if not cid:
+        return None
+    with db.connect() as conn:
+        comp = db.CompanyRepository(conn).get_by_id(int(cid))
+    if not comp:
+        st.session_state.pop("sirket_id", None)
+    return comp
+
+
+def render_eligibility_card(match_dict: dict) -> None:
+    st.markdown(
+        f"{karar_badge_html(match_dict['karar'], match_dict['uygunluk_skoru'])}",
+        unsafe_allow_html=True,
+    )
+    c1, c2 = st.columns(2)
+    with c1:
+        if match_dict.get("karsilananlar"):
+            st.markdown("**✅ Karşılanan Şartlar**")
+            for item in match_dict["karsilananlar"]:
+                st.markdown(f"- {item}")
+        if match_dict.get("uyarilar"):
+            st.markdown("**⚠️ Dikkat Edilmesi Gerekenler**")
+            for item in match_dict["uyarilar"]:
+                st.markdown(f"- {item}")
+    with c2:
+        if match_dict.get("engeller"):
+            st.error("**⛔ Kritik Engeller**\n\n" + "\n".join(f"- {x}" for x in match_dict["engeller"]))
+        if match_dict.get("eksik_belgeler"):
+            st.warning("**📋 Eksik Belgeler / Sertifikalar**\n\n" + "\n".join(f"- {x}" for x in match_dict["eksik_belgeler"]))
+        if not match_dict.get("engeller") and not match_dict.get("eksik_belgeler"):
+            st.success("Belirgin bir engel veya eksik belge tespit edilmedi.")
+
+
+# ------------------------------------------------------------------ Veri Yükleme
 df = load_frame()
+company = get_current_company()
+
+# ------------------------------------------------------------------ Kenar Çubuğu: Hesap & Filtreler
+st.sidebar.title("📑 İhale Bot")
+
+if company:
+    st.sidebar.success(f"🏢 **{company['ad']}**\n\n`{company['eposta']}`")
+    st.sidebar.caption(
+        f"Belge: {len(company.get('belgeler') or [])} · İş deneyimi: ≤%{company.get('max_is_deneyim_orani', 50)} · "
+        f"Max risk: {company.get('max_risk', 80)}"
+    )
+    if st.sidebar.button("🚪 Çıkış Yap", use_container_width=True):
+        st.session_state.pop("sirket_id", None)
+        st.rerun()
+else:
+    with st.sidebar.expander("🔐 Şirket Girişi / Kayıt", expanded=True):
+        auth_tab_login, auth_tab_reg = st.tabs(["Giriş", "Kayıt Ol"])
+        with auth_tab_login:
+            with st.form("sidebar_login"):
+                l_mail = st.text_input("E-posta", placeholder="ihale@sirketiniz.com")
+                l_pass = st.text_input("Şifre", type="password")
+                if st.form_submit_button("Giriş Yap", type="primary", use_container_width=True):
+                    try:
+                        comp, _ = auth_service.login(l_mail, l_pass)
+                        st.session_state["sirket_id"] = comp["id"]
+                        st.rerun()
+                    except AuthError as e:
+                        st.error(str(e))
+        with auth_tab_reg:
+            with st.form("sidebar_register"):
+                r_ad = st.text_input("Şirket Ünvanı", placeholder="Örn: Anadolu Yazılım A.Ş.")
+                r_mail = st.text_input("E-posta", placeholder="ihale@sirketiniz.com")
+                r_pass = st.text_input("Şifre (en az 6 karakter)", type="password")
+                r_kw = st.text_input("Faaliyet Anahtar Kelimeleri", placeholder="yazılım, sunucu, siber")
+                r_docs = st.multiselect(
+                    "Sahip Olunan Belgeler",
+                    options=list(BELGE_SECENEKLERI.keys()),
+                    format_func=lambda k: BELGE_SECENEKLERI[k],
+                )
+                if st.form_submit_button("Kayıt Ol ve Başla", type="primary", use_container_width=True):
+                    try:
+                        kws = [k.strip() for k in r_kw.split(",") if k.strip()]
+                        comp, _ = auth_service.register(
+                            ad=r_ad,
+                            eposta=r_mail,
+                            sifre=r_pass,
+                            anahtar_kelimeler=kws,
+                            belgeler=r_docs,
+                        )
+                        st.session_state["sirket_id"] = comp["id"]
+                        st.success("Şirket hesabı oluşturuldu!")
+                        st.rerun()
+                    except AuthError as e:
+                        st.error(str(e))
+
+st.sidebar.divider()
+
 if df.empty:
     st.title("📑 İhale Bot")
     st.info("Veri tabanı boş. Önce `python -m ihalebot collect` (veya `import`) ve `python -m ihalebot analyze` çalıştırın.")
     st.stop()
 
-# ------------------------------------------------------------------ filtreler (kenar çubuğu)
-st.sidebar.title("📑 İhale Bot")
 st.sidebar.caption(f"{len(df):,} ihale · son yayın {df['yayin_tarihi'].max():%d.%m.%Y}".replace(",", "."))
 q = st.sidebar.text_input("Ara (başlık, kurum, İKN)")
 turler = st.sidebar.multiselect("İhale türü", sorted(df["ihale_turu"].unique()))
@@ -73,8 +230,11 @@ anomali = st.sidebar.checkbox("Sadece anomali işaretliler")
 
 f = df.copy()
 if q:
-    m = f["baslik"].str.contains(q, case=False, na=False) | f["kurum"].str.contains(q, case=False, na=False) \
+    m = (
+        f["baslik"].str.contains(q, case=False, na=False)
+        | f["kurum"].str.contains(q, case=False, na=False)
         | f["ikn"].fillna("").str.contains(q, case=False)
+    )
     f = f[m]
 if turler:
     f = f[f["ihale_turu"].isin(turler)]
@@ -90,16 +250,285 @@ if aktif:
 if anomali:
     f = f[f["anomali_mi"] == 1]
 
-tab_genel, tab_liste, tab_analiz, tab_model, tab_sartname, tab_bildirim = st.tabs(
-    ["📊 Genel bakış", "📋 İhaleler", "⚠️ Risk & anomali", "🧪 Model performansı", "📄 Şartname analizi", "🔔 Bildirimler"])
+# ------------------------------------------------------------------ Üst Başlık Bandı
+if company:
+    st.markdown(
+        f"""<div class="hero-banner">
+            <h2>🏢 {company['ad']} — İhale Uygunluk ve Otomasyon Paneli</h2>
+            <p>Şirket profilinize göre uygun ihaleler otomatik puanlanır, eksik belgeler listelenir ve takip süreciniz tek ekrandan yönetilir.</p>
+        </div>""",
+        unsafe_allow_html=True,
+    )
+else:
+    st.markdown(
+        """<div class="hero-banner">
+            <h2>📑 İhale Bot — Akıllı Kamu İhale Analiz ve Uygunluk Platformu</h2>
+            <p>Sol menüden şirket kaydı oluşturup giriş yaparak firmanıza en uygun ihaleleri, eksik belgelerinizi ve otomatik bildirim kurallarınızı yönetebilirsiniz.</p>
+        </div>""",
+        unsafe_allow_html=True,
+    )
 
-# ------------------------------------------------------------------ genel bakış
+(
+    tab_uygun,
+    tab_profil,
+    tab_genel,
+    tab_liste,
+    tab_analiz,
+    tab_sartname,
+    tab_bildirim,
+    tab_model,
+) = st.tabs([
+    "🎯 Şirketime Uygun",
+    "🏢 Profil & Takip",
+    "📊 Genel Bakış",
+    "📋 Tüm İhaleler",
+    "⚠️ Risk & Anomali",
+    "📄 Şartname Analizi",
+    "🔔 Bildirimler",
+    "🧪 Model Performansı",
+])
+
+# ------------------------------------------------------------------ 1. ŞİRKETİME UYGUN İHALELER
+with tab_uygun:
+    if not company:
+        st.info(
+            "👈 **Şirketinize özel otomatik uygunluk analizi** için sol menüden giriş yapın veya 30 saniyede şirket kaydı oluşturun.\n\n"
+            "Kayıt olduktan sonra sistem:\n"
+            "- Sahip olduğunuz belgeleri (ISO, TSE, CE, yetki belgesi vb.) ihale şartlarıyla otomatik eşleştirir,\n"
+            "- İş deneyimi oranı, yerli istekli, numune ve mali yeterlik engellerini anında işaretler,\n"
+            "- Size 0–100 arası **Uygunluk Skoru** ve **Eksik Belge** raporu çıkarır."
+        )
+    else:
+        col_f1, col_f2, col_f3 = st.columns([2, 2, 1])
+        karar_sec = col_f1.multiselect(
+            "Uygunluk Kararı",
+            ["Uygun", "Koşullu Uygun", "Uygun Değil"],
+            default=["Uygun", "Koşullu Uygun"],
+        )
+        min_skor = col_f2.slider("En düşük uygunluk skoru", 0, 100, 50)
+        max_rows = col_f3.number_input("Gösterilecek kayıt", min_value=10, max_value=300, value=100, step=10)
+
+        recs = f.to_dict("records")
+        ranked = MATCHER.rank_tenders(company, recs, min_score=min_skor, limit=len(recs))
+        if karar_sec:
+            ranked = [r for r in ranked if r["uygunluk"]["karar"] in karar_sec]
+
+        uygun_n = sum(1 for r in ranked if r["uygunluk"]["karar"] == "Uygun")
+        kosullu_n = sum(1 for r in ranked if r["uygunluk"]["karar"] == "Koşullu Uygun")
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Eşleşen İhale", len(ranked))
+        m2.metric("✅ Doğrudan Uygun", uygun_n)
+        m3.metric("📋 Koşullu Uygun", kosullu_n)
+        m4.metric("Ort. Uygunluk", f"%{sum(r['uygunluk']['uygunluk_skoru'] for r in ranked) / len(ranked):.0f}" if ranked else "-")
+
+        if not ranked:
+            st.warning("Seçili kriterlere uyan ihale bulunamadı. 'Profil & Takip' sekmesinden anahtar kelimelerinizi veya belge profilinizi güncelleyebilirsiniz.")
+        else:
+            disp_rows = []
+            for r in ranked[: int(max_rows)]:
+                u = r["uygunluk"]
+                disp_rows.append({
+                    "id": r["id"],
+                    "uygunluk_skoru": u["uygunluk_skoru"],
+                    "karar": u["karar"],
+                    "baslik": r["baslik"],
+                    "kurum": r["kurum"],
+                    "il": r["il"],
+                    "ihale_turu": r["ihale_turu"],
+                    "kalan_gun": r["kalan_gun"],
+                    "risk_skoru": r["risk_skoru"],
+                    "eksik_belge": ", ".join(u["eksik_belgeler"][:2]) if u["eksik_belgeler"] else "Yok",
+                    "url": r["url"],
+                })
+            disp_df = pd.DataFrame(disp_rows)
+            st.caption("Bir ihale satırına tıklayarak detaylı uygunluk karnesini görüntüleyin ve takibe alın.")
+            ev_u = st.dataframe(
+                disp_df,
+                width="stretch",
+                hide_index=True,
+                height=380,
+                on_select="rerun",
+                selection_mode="single-row",
+                column_config={
+                    "id": None,
+                    "uygunluk_skoru": st.column_config.ProgressColumn("Uygunluk", min_value=0, max_value=100, format="%d%%"),
+                    "karar": "Karar",
+                    "baslik": st.column_config.TextColumn("Başlık", width="large"),
+                    "kurum": "Kurum",
+                    "il": "İl",
+                    "ihale_turu": "Tür",
+                    "kalan_gun": "Kalan Gün",
+                    "risk_skoru": st.column_config.ProgressColumn("Zorluk", min_value=0, max_value=100, format="%d"),
+                    "eksik_belge": "Eksik Belgeler",
+                    "url": st.column_config.LinkColumn("İlan", display_text="aç"),
+                },
+            )
+            sel_u = ev_u.selection.rows if ev_u and hasattr(ev_u, "selection") else []
+            if sel_u:
+                chosen = ranked[sel_u[0]]
+                d = detail(chosen["id"])
+                st.divider()
+                st.subheader(d["baslik"])
+                st.markdown(
+                    f"**{d['kurum']}** · {d.get('il') or ''} · İhale Tarihi: `{d.get('ihale_tarihi') or '-'}` · "
+                    f"İKN: `{d.get('ikn') or '-'}` · [ilan.gov.tr'de aç]({d['url']})"
+                )
+                render_eligibility_card(chosen["uygunluk"])
+                with st.form(f"takip_form_{d['id']}"):
+                    tc1, tc2, tc3 = st.columns([2, 3, 1])
+                    t_durum = tc1.selectbox(
+                        "Takip Durumu",
+                        options=list(TAKIP_ETIKET.keys()),
+                        format_func=lambda k: TAKIP_ETIKET[k],
+                    )
+                    t_not = tc2.text_input("Ekip Notu", placeholder="Örn: Teknik şartname incelenecek, tedarikçi teklifi istenecek")
+                    if tc3.form_submit_button("📌 Takibe Al", type="primary", use_container_width=True):
+                        with db.connect() as conn:
+                            db.TrackingRepository(conn).upsert(
+                                company["id"], d["id"], t_durum, t_not, float(chosen["uygunluk"]["uygunluk_skoru"])
+                            )
+                        st.success("İhale şirket takip listenize kaydedildi!")
+
+# ------------------------------------------------------------------ 2. ŞİRKET PROFİLİ & TAKİP PANOSU
+with tab_profil:
+    if not company:
+        st.info("Şirket profilinizi düzenlemek ve ihale takip panonuzu kullanmak için sol menüden giriş yapın.")
+    else:
+        st.subheader("🏢 Şirket Uygunluk Profili")
+        st.caption("Bu bilgiler tüm aktif ihalelerle otomatik eşleştirilir ve insan gücü gerektiren ön eleme sürecini otomatize eder.")
+        with st.form("profil_guncelle"):
+            pc1, pc2 = st.columns(2)
+            p_ad = pc1.text_input("Şirket Ünvanı", value=company.get("ad") or "")
+            p_vno = pc2.text_input("Vergi No (isteğe bağlı)", value=company.get("vergi_no") or "")
+
+            p_kw = st.text_input(
+                "Faaliyet Anahtar Kelimeleri (virgülle ayırın)",
+                value=", ".join(company.get("anahtar_kelimeler") or []),
+                placeholder="yazılım, bilgi sistemi, sunucu, bakım, danışmanlık",
+            )
+            pc3, pc4 = st.columns(2)
+            p_iller = pc3.multiselect(
+                "Hedef İller (boş = Türkiye geneli)",
+                sorted(df["il"].dropna().unique()),
+                default=[i for i in (company.get("iller") or []) if i in set(df["il"].dropna().unique())],
+            )
+            p_turler = pc4.multiselect(
+                "Hedef İhale Türleri (boş = tümü)",
+                sorted(df["ihale_turu"].unique()),
+                default=[t for t in (company.get("turler") or []) if t in set(df["ihale_turu"].unique())],
+            )
+            p_kat = st.multiselect(
+                "Hedef Alt Kategoriler (boş = tümü)",
+                sorted(df["alt_kategori"].dropna().unique()),
+                default=[k for k in (company.get("kategoriler") or []) if k in set(df["alt_kategori"].dropna().unique())],
+            )
+            p_docs = st.multiselect(
+                "Şirketin Sahip Olduğu Belgeler / Sertifikalar",
+                options=list(BELGE_SECENEKLERI.keys()),
+                default=[b for b in (company.get("belgeler") or []) if b in BELGE_SECENEKLERI],
+                format_func=lambda k: BELGE_SECENEKLERI[k],
+            )
+            pc5, pc6 = st.columns(2)
+            p_ido = pc5.slider("Karşılayabildiğiniz Azami İş Deneyimi Oranı (%)", 0, 100, int(company.get("max_is_deneyim_orani", 50)))
+            p_risk = pc6.slider("Kabul Edilebilir Azami Zorluk (Risk) Skoru", 0, 100, int(company.get("max_risk", 80)))
+
+            cb1, cb2, cb3 = st.columns(3)
+            p_yerli = cb1.checkbox("Yerli İstekliyiz (T.C. şirketi)", value=bool(company.get("yerli_istekli", True)))
+            p_numune = cb2.checkbox("Numune sunabiliriz", value=bool(company.get("numune_verebilir", True)))
+            p_mali = cb3.checkbox("Bilanço / İş hacmi (mali yeterlik) sağlayabiliriz", value=bool(company.get("mali_yeterlik_var", True)))
+
+            nc1, nc2 = st.columns(2)
+            p_tg = nc1.text_input("Şirket Telegram Chat ID (isteğe bağlı)", value=company.get("telegram_chat_id") or "")
+            p_mail = nc2.text_input("Bildirim E-posta Adresi", value=company.get("bildirim_eposta") or company.get("eposta") or "")
+
+            if st.form_submit_button("💾 Profili Kaydet", type="primary"):
+                with db.connect() as conn:
+                    db.CompanyRepository(conn).update_profile(
+                        company["id"],
+                        {
+                            "ad": p_ad.strip() or company["ad"],
+                            "vergi_no": p_vno.strip() or None,
+                            "anahtar_kelimeler": [k.strip() for k in p_kw.split(",") if k.strip()],
+                            "iller": p_iller,
+                            "turler": p_turler,
+                            "kategoriler": p_kat,
+                            "belgeler": p_docs,
+                            "max_is_deneyim_orani": p_ido,
+                            "max_risk": p_risk,
+                            "yerli_istekli": p_yerli,
+                            "numune_verebilir": p_numune,
+                            "mali_yeterlik_var": p_mali,
+                            "telegram_chat_id": p_tg.strip() or None,
+                            "bildirim_eposta": p_mail.strip() or company["eposta"],
+                        },
+                    )
+                st.success("Şirket profili güncellendi! Uygunluk skorları yeni profilinize göre yeniden hesaplandı.")
+                st.rerun()
+
+        st.divider()
+        st.subheader("📌 İhale Takip Panosu (CRM)")
+        with db.connect() as conn:
+            tracked = db.TrackingRepository(conn).list_for_company(company["id"])
+        if not tracked:
+            st.info("Henüz takip ettiğiniz bir ihale yok. '🎯 Şirketime Uygun' veya '📋 Tüm İhaleler' sekmesinden ihaleleri takibe alabilirsiniz.")
+        else:
+            t_df = pd.DataFrame(tracked)
+            s1, s2, s3, s4 = st.columns(4)
+            s1.metric("Toplam Takip", len(t_df))
+            s2.metric("🔍 İnceleniyor", int((t_df["durum"] == "inceleniyor").sum()))
+            s3.metric("📝 Hazırlanıyor", int((t_df["durum"] == "hazirlaniyor").sum()))
+            s4.metric("📤 Teklif Verildi", int((t_df["durum"] == "teklif_verildi").sum()))
+
+            t_show = t_df[["ihale_id", "durum", "uygunluk_skoru", "baslik", "kurum", "il", "ihale_tarihi", "notlar", "url"]].copy()
+            t_show["durum"] = t_show["durum"].map(lambda k: TAKIP_ETIKET.get(k, k))
+            st.dataframe(
+                t_show,
+                width="stretch",
+                hide_index=True,
+                column_config={
+                    "ihale_id": None,
+                    "durum": "Durum",
+                    "uygunluk_skoru": st.column_config.ProgressColumn("Uygunluk", min_value=0, max_value=100, format="%d%%"),
+                    "baslik": st.column_config.TextColumn("Başlık", width="large"),
+                    "kurum": "Kurum",
+                    "il": "İl",
+                    "ihale_tarihi": "İhale Tarihi",
+                    "notlar": "Notlar",
+                    "url": st.column_config.LinkColumn("İlan", display_text="aç"),
+                },
+            )
+            sec_id = st.selectbox(
+                "Durumunu güncellemek veya silmek istediğiniz ihale",
+                options=[r["ihale_id"] for r in tracked],
+                format_func=lambda iid: next((f"{r['baslik'][:70]} ({r['il']})" for r in tracked if r["ihale_id"] == iid), iid),
+            )
+            sec_rec = next(r for r in tracked if r["ihale_id"] == sec_id)
+            uc1, uc2, uc3, uc4 = st.columns([2, 3, 1, 1])
+            yeni_durum = uc1.selectbox(
+                "Yeni Durum",
+                options=list(TAKIP_ETIKET.keys()),
+                index=list(TAKIP_ETIKET.keys()).index(sec_rec["durum"]),
+                format_func=lambda k: TAKIP_ETIKET[k],
+            )
+            yeni_not = uc2.text_input("Not", value=sec_rec.get("notlar") or "")
+            if uc3.button("Güncelle", type="primary", use_container_width=True):
+                with db.connect() as conn:
+                    db.TrackingRepository(conn).upsert(company["id"], sec_id, yeni_durum, yeni_not)
+                st.success("Takip kaydı güncellendi.")
+                st.rerun()
+            if uc4.button("🗑️ Kaldır", use_container_width=True):
+                with db.connect() as conn:
+                    db.TrackingRepository(conn).delete(company["id"], sec_id)
+                st.success("İhale takip listesinden kaldırıldı.")
+                st.rerun()
+
+# ------------------------------------------------------------------ 3. GENEL BAKIŞ
 with tab_genel:
     c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("Filtrelenen ihale", f"{len(f):,}".replace(",", "."))
+    c1.metric("Filtrelenen İhale", f"{len(f):,}".replace(",", "."))
     c2.metric("Kurum", f"{f['kurum'].nunique():,}".replace(",", "."))
     c3.metric("İl", f["il"].nunique())
-    c4.metric("Ortalama zorluk", f"{f['risk_skoru'].mean():.0f}/100" if len(f) else "-")
+    c4.metric("Ortalama Zorluk", f"{f['risk_skoru'].mean():.0f}/100" if len(f) else "-")
     c5.metric("Anomali", int(f["anomali_mi"].fillna(0).sum()))
 
     gun = f.groupby([f["yayin_tarihi"].dt.date, "ihale_turu"]).size().reset_index(name="ilan")
@@ -133,41 +562,69 @@ with tab_genel:
                  color_discrete_sequence=[SERIES[0]])
     b.plotly_chart(fig_style(fig), width="stretch")
 
-# ------------------------------------------------------------------ liste + detay
+# ------------------------------------------------------------------ 4. TÜM İHALELER + DETAY
 with tab_liste:
     show = f.sort_values("yayin_tarihi", ascending=False)[
         ["id", "baslik", "kurum", "il", "ihale_turu", "alt_kategori", "yayin_tarihi", "ihale_tarihi", "kalan_gun",
-         "risk_skoru", "risk_seviye", "anomali_mi", "url"]]
+         "risk_skoru", "risk_seviye", "anomali_mi", "url"]
+    ]
     st.caption(f"{len(show)} kayıt. Bir satır seçerek ayrıntıları görün.")
     ev = st.dataframe(
-        show, width="stretch", hide_index=True, height=420, on_select="rerun", selection_mode="single-row",
+        show,
+        width="stretch",
+        hide_index=True,
+        height=420,
+        on_select="rerun",
+        selection_mode="single-row",
         column_config={
             "id": None,
             "baslik": st.column_config.TextColumn("Başlık", width="large"),
-            "kurum": "Kurum", "il": "İl", "ihale_turu": "Tür", "alt_kategori": "Kategori",
+            "kurum": "Kurum",
+            "il": "İl",
+            "ihale_turu": "Tür",
+            "alt_kategori": "Kategori",
             "yayin_tarihi": st.column_config.DateColumn("Yayın", format="DD.MM.YYYY"),
-            "ihale_tarihi": "İhale tarihi", "kalan_gun": "Kalan gün",
+            "ihale_tarihi": "İhale tarihi",
+            "kalan_gun": "Kalan gün",
             "risk_skoru": st.column_config.ProgressColumn("Zorluk", min_value=0, max_value=100, format="%d"),
             "risk_seviye": "Seviye",
             "anomali_mi": st.column_config.CheckboxColumn("Anomali"),
             "url": st.column_config.LinkColumn("İlan", display_text="aç"),
-        })
-    st.download_button("CSV indir", show.drop(columns=["id"]).to_csv(index=False).encode("utf-8-sig"),
-                       "ihaleler.csv", "text/csv")
+        },
+    )
+    st.download_button(
+        "CSV indir",
+        show.drop(columns=["id"]).to_csv(index=False).encode("utf-8-sig"),
+        "ihaleler.csv",
+        "text/csv",
+    )
     sel = ev.selection.rows if ev and hasattr(ev, "selection") else []
     if sel:
         d = detail(show.iloc[sel[0]]["id"])
         st.divider()
         st.subheader(d["baslik"])
-        st.markdown(f"**{d['kurum']}** · {d.get('il') or ''} {('/ ' + d['ilce']) if d.get('ilce') else ''} · "
-                    f"İKN: `{d.get('ikn') or '-'}` · [ilan.gov.tr'de aç]({d['url']})")
+        st.markdown(
+            f"**{d['kurum']}** · {d.get('il') or ''} {('/ ' + d['ilce']) if d.get('ilce') else ''} · "
+            f"İKN: `{d.get('ikn') or '-'}` · [ilan.gov.tr'de aç]({d['url']})"
+        )
+        if company:
+            m_res = MATCHER.evaluate(company, d).to_dict()
+            render_eligibility_card(m_res)
+            if st.button("📌 Bu İhaleyi Takibe Al", key=f"quick_track_{d['id']}"):
+                with db.connect() as conn:
+                    db.TrackingRepository(conn).upsert(company["id"], d["id"], "inceleniyor", "", float(m_res["uygunluk_skoru"]))
+                st.success("İhale takip listenize eklendi!")
+
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("İhale tarihi", d.get("ihale_tarihi") or "-")
         c2.metric("Usul", (d.get("ihale_usulu") or "-")[:28])
-        c3.metric("Katılım zorluğu", f"{(d.get('risk_skoru') or 0):.0f}/100", d.get("risk_seviye"),
-                  delta_color="off")
-        c4.metric("Model kategorisi", (d.get("tahmini_kategori") or "-")[:28],
-                  f"güven %{(d.get('kategori_guven') or 0) * 100:.0f}", delta_color="off")
+        c3.metric("Katılım zorluğu", f"{(d.get('risk_skoru') or 0):.0f}/100", d.get("risk_seviye"), delta_color="off")
+        c4.metric(
+            "Model kategorisi",
+            (d.get("tahmini_kategori") or "-")[:28],
+            f"güven %{(d.get('kategori_guven') or 0) * 100:.0f}",
+            delta_color="off",
+        )
         l, r = st.columns([3, 2])
         with l:
             st.markdown("**İhale konusu**")
@@ -188,7 +645,7 @@ with tab_liste:
         with st.expander("İlan metni"):
             st.text(d.get("metin") or "")
 
-# ------------------------------------------------------------------ risk & anomali
+# ------------------------------------------------------------------ 5. RİSK & ANOMALİ + GERİ BİLDİRİM
 with tab_analiz:
     a, b = st.columns(2)
     rs = f["risk_seviye"].value_counts().reindex(["Düşük", "Orta", "Yüksek"]).fillna(0).reset_index()
@@ -197,8 +654,7 @@ with tab_analiz:
                  title="Katılım zorluğu seviyeleri")
     fig.update_layout(showlegend=False)
     a.plotly_chart(fig_style(fig), width="stretch")
-    fig = px.histogram(f, x="risk_skoru", nbins=20, color_discrete_sequence=[SERIES[0]],
-                       title="Zorluk skoru dağılımı")
+    fig = px.histogram(f, x="risk_skoru", nbins=20, color_discrete_sequence=[SERIES[0]], title="Zorluk skoru dağılımı")
     fig.update_traces(marker_line_width=2, marker_line_color="white")
     b.plotly_chart(fig_style(fig), width="stretch")
 
@@ -213,94 +669,71 @@ with tab_analiz:
         an = pd.read_sql_query(
             """SELECT i.id, i.baslik, i.kurum, i.il, i.ihale_turu, a.anomali_skoru, a.anomali_nedenleri, i.url
                FROM analizler a JOIN ihaleler i ON i.id = a.ihale_id WHERE a.anomali_mi = 1
-               ORDER BY a.anomali_skoru DESC""", conn)
+               ORDER BY a.anomali_skoru DESC""",
+            conn,
+        )
     an = an[an["id"].isin(f["id"])]
     an["anomali_nedenleri"] = an["anomali_nedenleri"].map(lambda s: " · ".join(json.loads(s or "[]")))
-    st.dataframe(an.drop(columns=["id"]), width="stretch", hide_index=True,
-                 column_config={"url": st.column_config.LinkColumn("İlan", display_text="aç"),
-                                "anomali_skoru": st.column_config.NumberColumn("Skor", format="%.2f"),
-                                "anomali_nedenleri": st.column_config.TextColumn("Nedenler", width="large")})
+    st.dataframe(
+        an.drop(columns=["id"]),
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "url": st.column_config.LinkColumn("İlan", display_text="aç"),
+            "anomali_skoru": st.column_config.NumberColumn("Skor", format="%.2f"),
+            "anomali_nedenleri": st.column_config.TextColumn("Nedenler", width="large"),
+        },
+    )
+    if not an.empty:
+        with st.expander("📝 Anomali Geri Bildirimi Gönder (Model İyileştirme)"):
+            with st.form("anomali_fb_form"):
+                fb_id = st.selectbox(
+                    "İhale seçin",
+                    options=an["id"].tolist(),
+                    format_func=lambda x: an.loc[an["id"] == x, "baslik"].iloc[0][:80],
+                )
+                fb_etiket = st.radio(
+                    "Değerlendirme",
+                    ["gercek_anomali", "normal"],
+                    format_func=lambda v: "⚠️ Gerçekten riskli / olağandışı" if v == "gercek_anomali" else "✅ Normal ilan (yanlış alarm)",
+                    horizontal=True,
+                )
+                fb_not = st.text_input("Kısa açıklama (isteğe bağlı)")
+                if st.form_submit_button("Geri Bildirimi Kaydet"):
+                    with db.connect() as conn:
+                        db.FeedbackRepository(conn).add(fb_id, fb_etiket, company["id"] if company else None, fb_not)
+                    st.success("Geri bildiriminiz kaydedildi. Teşekkürler!")
 
-# ------------------------------------------------------------------ model performansı
-with tab_model:
-    p = config.REPORT_DIR / "metrics.json"
-    if not p.exists():
-        st.info("Model metrikleri yok. `python -m ihalebot experiment` komutunu çalıştırın.")
-    else:
-        m = json.loads(p.read_text(encoding="utf-8"))
-        best = m["en_iyi"]
-        GIRDI = {"baslik": "Yalnız başlık", "konu": "Başlık + konu", "tam": "Başlık + konu + tam metin"}
-        st.markdown(f"**En iyi model (alt kategori):** {best['model']} · girdi: {GIRDI.get(best['girdi'], best['girdi'])} "
-                    f"· {best['sinif']} sınıf, {best['ornek']} örnek")
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Macro F1", f"{best['macro_f1']:.3f}")
-        c2.metric("Doğruluk", f"{best['accuracy']:.3f}")
-        c3.metric("Çoğunluk sınıfı tabanı", f"{m['veri']['alt_kategori']['cogunluk_taban_accuracy']:.3f}",
-                  help="Her ilana en sık görülen kategoriyi atayan basit tahminin doğruluğu")
-        res = pd.DataFrame(m["deneyler"])
-        res["girdi"] = res["girdi"].map(lambda g: GIRDI.get(g, g))
-        for hedef, ad in (("alt_kategori", "Alt kategori"), ("ihale_turu", "İhale türü")):
-            sub = res[res["hedef"] == hedef]
-            fig = px.bar(sub, x="macro_f1", y="model", color="girdi", barmode="group", orientation="h",
-                         color_discrete_sequence=SERIES, title=f"{ad} sınıflandırma — Macro F1 (5 katlı CV)",
-                         hover_data=["accuracy", "weighted_f1", "ornek", "sinif"],
-                         labels={"macro_f1": "Macro F1", "model": "", "girdi": "Girdi", "accuracy": "Doğruluk",
-                                 "weighted_f1": "Ağırlıklı F1", "ornek": "Örnek", "sinif": "Sınıf"})
-            st.plotly_chart(fig_style(fig, 380), width="stretch")
-        st.markdown("**Sınıf bazlı sonuçlar (en iyi model)**")
-        st.dataframe(pd.DataFrame(m["ayrinti"]["sinif_bazli"]).sort_values("f1"), hide_index=True,
-                     width="stretch")
-        st.markdown("**En çok karıştırılan kategori çiftleri**")
-        st.dataframe(pd.DataFrame(m["ayrinti"]["en_cok_karisan"]), hide_index=True, width="stretch")
-        with st.expander("Tüm deney tablosu"):
-            st.dataframe(res, hide_index=True, width="stretch")
-
-        dog = (m.get("gereksinim") or {}).get("dogrulama_100")
-        if dog:
-            st.divider()
-            st.subheader(f"Gereksinim çıkarımı doğrulaması ({dog['ilan_sayisi']} elle etiketlenmiş ilan)")
-            d1, d2, d3, d4 = st.columns(4)
-            v1_f1 = dog.get("v1_macro_f1")
-            d1.metric("Macro F1 (v2)", f"{dog['macro_f1']:.3f}",
-                      f"+{dog['macro_f1'] - v1_f1:.3f} (v1: {v1_f1:.3f})" if v1_f1 else None)
-            d2.metric("Micro F1", f"{dog['micro_f1']:.3f}")
-            d3.metric("Macro Precision", f"{dog['macro_precision']:.3f}")
-            d4.metric("Macro Recall", f"{dog['macro_recall']:.3f}")
-            df_dog = pd.DataFrame(dog["alan_bazli"])
-            if dog.get("v1_f1"):
-                v1_map = dog["v1_f1"]
-                comp = pd.concat([
-                    pd.DataFrame({"Alan": df_dog["ad"], "F1": df_dog["alan"].map(v1_map), "Sürüm": "İlk kural seti (v1)"}),
-                    pd.DataFrame({"Alan": df_dog["ad"], "F1": df_dog["f1"], "Sürüm": "İyileştirilmiş kural seti (v2)"}),
-                ])
-                fig_d = px.bar(comp, x="F1", y="Alan", color="Sürüm", barmode="group", orientation="h",
-                               color_discrete_sequence=["#b8c4d0", SERIES[0]],
-                               title="Alan bazlı F1 karşılaştırması (100 ilan doğrulama seti)")
-                st.plotly_chart(fig_style(fig_d, 420), width="stretch")
-            st.dataframe(
-                df_dog[["ad", "destek", "tp", "fp", "fn", "precision", "recall", "f1", "accuracy"]],
-                hide_index=True, width="stretch",
-                column_config={"ad": "Alan", "destek": "Pozitif örnek", "precision": "Precision",
-                               "recall": "Recall", "f1": "F1", "accuracy": "Doğruluk"},
-            )
-
-# ------------------------------------------------------------------ şartname analizi
+# ------------------------------------------------------------------ 6. ŞARTNAME ANALİZİ
 with tab_sartname:
-    st.markdown("Bir **şartname veya ilan dosyası** (PDF, DOCX, TXT) yükleyin ya da metni yapıştırın; "
-                "kritik gereksinimler, tahmini kategori ve geçmişteki benzer ihaleler çıkarılır.")
+    st.markdown(
+        "Bir **şartname veya ilan dosyası** (PDF, DOCX, TXT) yükleyin ya da metni yapıştırın; "
+        "kritik gereksinimler, tahmini kategori, benzer ihaleler ve (giriş yaptıysanız) **şirketinize uygunluk skoru** anında çıkarılır."
+    )
     up = st.file_uploader("Dosya", type=["pdf", "docx", "txt", "html"])
     txt = st.text_area("veya metni yapıştırın", height=150)
-    if st.button("Analiz et", type="primary") and (up or txt.strip()):
+    if st.button("Analiz Et", type="primary") and (up or txt.strip()):
         from ihalebot.analysis import analyze_text
         from ihalebot.collector.documents import extract_text
+
         text = extract_text(up.read(), up.name) if up else txt
         if not text.strip():
             st.error("Metin çıkarılamadı (taranmış PDF olabilir).")
         else:
             res = analyze_text(text)
+            if company:
+                fake_tender = {
+                    "id": "sartname",
+                    "baslik": up.name if up else "Yüklenen Şartname",
+                    "konu": text[:2000],
+                    "tahmini_kategori": res.get("tahmini_kategori"),
+                    "gereksinimler": res.get("gereksinimler") or {},
+                }
+                st.markdown(f"### 🎯 {company['ad']} İçin Uygunluk Sonucu")
+                render_eligibility_card(MATCHER.evaluate(company, fake_tender).to_dict())
+                st.divider()
             if res.get("tahmini_kategori"):
-                st.metric("Tahmini kategori", res["tahmini_kategori"], f"güven %{res['kategori_guven'] * 100:.0f}",
-                          delta_color="off")
+                st.metric("Tahmini kategori", res["tahmini_kategori"], f"güven %{res['kategori_guven'] * 100:.0f}", delta_color="off")
             st.markdown("**Kritik gereksinimler**")
             for s in res["ozet"] or ["Belirgin bir şart bulunamadı."]:
                 st.markdown(f"- {s}")
@@ -310,20 +743,25 @@ with tab_sartname:
             with st.expander("Ham çıktı (JSON)"):
                 st.json(res["gereksinimler"])
 
-# ------------------------------------------------------------------ bildirimler & demo
+# ------------------------------------------------------------------ 7. BİLDİRİMLER & KURAL YÖNETİMİ
 with tab_bildirim:
-    from ihalebot.notify import discover_telegram_chat_id, load_rules, notify, save_rules, send_test_notification
-    config.reload_env()
-    st.markdown("`config/bildirim_kurallari.json` içindeki kriterlere uyan yeni ihaleler için **Telegram** ve **e-posta** "
-                "bildirimlerini buradan önizleyebilir ve canlı sunumda test edebilirsiniz.")
+    from ihalebot.notify import (
+        discover_telegram_chat_id,
+        load_rules,
+        notify,
+        notify_companies,
+        save_rules,
+        send_test_notification,
+    )
 
+    config.reload_env()
     b1, b2, b3 = st.columns(3)
     tok_ok = bool(config.TELEGRAM_BOT_TOKEN)
-    cid_ok = bool(config.TELEGRAM_CHAT_ID)
-    mail_ok = bool(config.SMTP_HOST and config.MAIL_TO)
+    cid_ok = bool(config.TELEGRAM_CHAT_ID or (company and company.get("telegram_chat_id")))
+    mail_ok = bool(config.SMTP_HOST and (config.MAIL_TO or (company and company.get("bildirim_eposta"))))
     b1.metric("Telegram Bot Token", "Tanımlı ✅" if tok_ok else "Eksik (.env)", delta_color="off")
-    b2.metric("Telegram Chat ID", config.TELEGRAM_CHAT_ID if cid_ok else "Eksik (.env)", delta_color="off")
-    b3.metric("E-posta (SMTP)", config.MAIL_TO if mail_ok else "Tanımsız", delta_color="off")
+    b2.metric("Telegram Chat ID", (company.get("telegram_chat_id") if company and company.get("telegram_chat_id") else config.TELEGRAM_CHAT_ID) or "Eksik", delta_color="off")
+    b3.metric("E-posta (SMTP)", (company.get("bildirim_eposta") if company else config.MAIL_TO) or "Tanımsız", delta_color="off")
 
     col_btn1, col_btn2, col_btn3 = st.columns(3)
     if col_btn1.button("🔍 Bot & Chat ID Sorgula"):
@@ -331,61 +769,169 @@ with tab_bildirim:
             info = discover_telegram_chat_id()
             st.success(f"Bot doğrulandı: @{info.get('bot_kullanici_adi')} ({info.get('bot_adi')})")
             if info["sohbetler"]:
-                st.info("Bulunan sohbetler (`.env` içindeki `TELEGRAM_CHAT_ID=` karşısına yazın): "
-                        + ", ".join(f"`{c['chat_id']}` ({c['ad']})" for c in info["sohbetler"]))
+                st.info("Bulunan sohbetler: " + ", ".join(f"`{c['chat_id']}` ({c['ad']})" for c in info["sohbetler"]))
             else:
                 st.warning("Henüz bota mesaj atılmamış. Telegram'da botunuza `/start` yazıp tekrar deneyin.")
         except Exception as e:  # noqa: BLE001
             st.error(str(e))
-    if col_btn2.button("📨 Telegram Test Bildirimi Gönder", type="primary"):
+    if col_btn2.button("📨 Telegram Test Bildirimi", type="primary"):
         try:
-            res_t = send_test_notification("telegram")
+            cid_target = company.get("telegram_chat_id") if company else None
+            res_t = send_test_notification("telegram", chat_id=cid_target)
             st.success(f"Telegram test mesajı gönderildi (`chat_id={res_t['chat_id']}`): {res_t['baslik']}")
         except Exception as e:  # noqa: BLE001
             st.error(str(e))
-    if col_btn3.button("✉️ E-posta Test Bildirimi Gönder"):
+    if col_btn3.button("✉️ E-posta Test Bildirimi"):
         try:
             res_e = send_test_notification("email")
             st.success(f"E-posta gönderildi ({res_e['alici']}): {res_e['baslik']}")
         except Exception as e:  # noqa: BLE001
             st.error(str(e))
 
-    rules = load_rules()
-    st.subheader(f"Tanımlı bildirim kuralları ({len(rules)})")
-    if rules:
-        st.dataframe(pd.DataFrame(rules), hide_index=True, width="stretch")
-
-    with st.expander("➕ Yeni bildirim kuralı ekle"):
-        with st.form("yeni_kural"):
-            r_ad = st.text_input("Kural adı", placeholder="Örn: Ankara Yapım İhaleleri")
-            r_kw = st.text_input("Anahtar kelimeler (virgülle ayırın)", placeholder="inşaat, onarım, güçlendirme")
-            r_iller = st.multiselect("İller (boş = tümü)", sorted(df["il"].dropna().unique()))
-            r_turler = st.multiselect("İhale türleri (boş = tümü)", sorted(df["ihale_turu"].unique()))
-            r_risk = st.slider("En yüksek katılım zorluğu (max_risk)", 0, 100, 60)
-            r_kanallar = st.multiselect("Kanallar", ["telegram", "email"], default=["telegram"])
-            if st.form_submit_button("Kuralı kaydet") and r_ad.strip():
-                rules.append({
-                    "ad": r_ad.strip(),
-                    "anahtar_kelimeler": [k.strip() for k in r_kw.split(",") if k.strip()],
-                    "iller": r_iller,
-                    "turler": r_turler,
-                    "kategoriler": [],
-                    "max_risk": r_risk,
-                    "kanallar": r_kanallar or ["telegram"],
-                })
-                save_rules(rules)
-                st.success(f"'{r_ad.strip()}' kuralı kaydedildi.")
+    st.divider()
+    if company:
+        st.subheader(f"🏢 {company['ad']} — Otomatik Bildirim Kuralları")
+        with db.connect() as conn:
+            c_rules = db.RuleRepository(conn).list_for_company(company["id"])
+        if c_rules:
+            st.dataframe(
+                pd.DataFrame(c_rules)[["id", "ad", "anahtar_kelimeler", "iller", "turler", "min_uygunluk", "max_risk", "kanallar", "aktif"]],
+                hide_index=True,
+                width="stretch",
+            )
+            del_c1, del_c2 = st.columns([3, 1])
+            del_rule_id = del_c1.selectbox(
+                "Silmek veya durumunu değiştirmek istediğiniz kural",
+                options=[r["id"] for r in c_rules],
+                format_func=lambda rid: next((r["ad"] for r in c_rules if r["id"] == rid), str(rid)),
+            )
+            if del_c2.button("🗑️ Kuralı Sil", use_container_width=True):
+                with db.connect() as conn:
+                    db.RuleRepository(conn).delete(del_rule_id, company["id"])
+                st.success("Kural silindi.")
                 st.rerun()
+        else:
+            st.info("Şirketinize ait bildirim kuralı henüz yok. Aşağıdan ekleyebilirsiniz.")
 
-    st.subheader("Kurallarla eşleşen aktif ihaleler (önizleme)")
-    prev = notify(dry_run=True, limit=10)
-    st.caption(f"Toplam **{prev.get('eslesen', 0)}** bekleyen bildirim eşleşmesi bulundu (ilk {len(prev.get('onizleme', []))} tanesi gösteriliyor).")
-    for item in prev.get("onizleme", [])[:5]:
-        with st.expander(f"[{item['kanal'].upper()}] {item['kural']} — {item.get('baslik', '')}"):
-            st.code(item["mesaj"], language="text")
+        with st.expander("➕ Şirket İçin Yeni Bildirim Kuralı Ekle"):
+            with st.form("sirket_yeni_kural"):
+                r_ad = st.text_input("Kural adı", placeholder="Örn: Yüksek Uygunluklu Yazılım İhaleleri")
+                r_kw = st.text_input("Anahtar kelimeler (virgülle ayırın)", value=", ".join(company.get("anahtar_kelimeler") or []))
+                r_iller = st.multiselect("İller (boş = tümü)", sorted(df["il"].dropna().unique()), default=company.get("iller") or [])
+                r_turler = st.multiselect("İhale türleri (boş = tümü)", sorted(df["ihale_turu"].unique()), default=company.get("turler") or [])
+                rc1, rc2 = st.columns(2)
+                r_min_uyg = rc1.slider("En düşük şirket uygunluk skoru (%)", 0, 100, 65)
+                r_risk = rc2.slider("En yüksek katılım zorluğu (max_risk)", 0, 100, int(company.get("max_risk", 80)))
+                r_kanallar = st.multiselect("Kanallar", ["telegram", "email"], default=["telegram"])
+                if st.form_submit_button("Kuralı Kaydet", type="primary") and r_ad.strip():
+                    with db.connect() as conn:
+                        db.RuleRepository(conn).create(
+                            company["id"],
+                            {
+                                "ad": r_ad.strip(),
+                                "anahtar_kelimeler": [k.strip() for k in r_kw.split(",") if k.strip()],
+                                "iller": r_iller,
+                                "turler": r_turler,
+                                "kategoriler": [],
+                                "max_risk": r_risk,
+                                "min_uygunluk": r_min_uyg,
+                                "kanallar": r_kanallar or ["telegram"],
+                            },
+                        )
+                    st.success(f"'{r_ad.strip()}' kuralı kaydedildi.")
+                    st.rerun()
 
-    with db.connect() as conn:
-        sent_df = pd.read_sql_query("SELECT * FROM bildirimler ORDER BY gonderim_zamani DESC LIMIT 25", conn)
-    if not sent_df.empty:
-        st.subheader("Son gönderilen bildirimler")
-        st.dataframe(sent_df, hide_index=True, width="stretch")
+        prev_c = notify_companies(dry_run=True, limit=5)
+        st.caption(f"Şirket kurallarıyla eşleşen bekleyen bildirim sayısı: **{prev_c.get('eslesen', 0)}**")
+        for item in prev_c.get("onizleme", [])[:5]:
+            if item.get("sirket_id") == company["id"]:
+                with st.expander(f"[{item['kanal'].upper()}] %{item['uygunluk_skoru']} Uygun · {item['kural']} — {item.get('baslik', '')}"):
+                    st.code(item["mesaj"], language="text")
+    else:
+        rules = load_rules()
+        st.subheader(f"Global bildirim kuralları ({len(rules)})")
+        if rules:
+            st.dataframe(pd.DataFrame(rules), hide_index=True, width="stretch")
+        with st.expander("➕ Global bildirim kuralı ekle"):
+            with st.form("yeni_kural"):
+                r_ad = st.text_input("Kural adı", placeholder="Örn: Ankara Yapım İhaleleri")
+                r_kw = st.text_input("Anahtar kelimeler (virgülle ayırın)", placeholder="inşaat, onarım, güçlendirme")
+                r_iller = st.multiselect("İller (boş = tümü)", sorted(df["il"].dropna().unique()))
+                r_turler = st.multiselect("İhale türleri (boş = tümü)", sorted(df["ihale_turu"].unique()))
+                r_risk = st.slider("En yüksek katılım zorluğu (max_risk)", 0, 100, 60)
+                r_kanallar = st.multiselect("Kanallar", ["telegram", "email"], default=["telegram"])
+                if st.form_submit_button("Kuralı kaydet") and r_ad.strip():
+                    rules.append({
+                        "ad": r_ad.strip(),
+                        "anahtar_kelimeler": [k.strip() for k in r_kw.split(",") if k.strip()],
+                        "iller": r_iller,
+                        "turler": r_turler,
+                        "kategoriler": [],
+                        "max_risk": r_risk,
+                        "kanallar": r_kanallar or ["telegram"],
+                    })
+                    save_rules(rules)
+                    st.success(f"'{r_ad.strip()}' kuralı kaydedildi.")
+                    st.rerun()
+
+        st.subheader("Global kurallarla eşleşen aktif ihaleler (önizleme)")
+        prev = notify(dry_run=True, limit=10)
+        st.caption(f"Toplam **{prev.get('eslesen', 0)}** bekleyen bildirim eşleşmesi bulundu.")
+        for item in prev.get("onizleme", [])[:5]:
+            with st.expander(f"[{item['kanal'].upper()}] {item['kural']} — {item.get('baslik', '')}"):
+                st.code(item["mesaj"], language="text")
+
+# ------------------------------------------------------------------ 8. MODEL PERFORMANSI
+with tab_model:
+    p = config.REPORT_DIR / "metrics.json"
+    if not p.exists():
+        st.info("Model metrikleri yok. `python -m ihalebot experiment` komutunu çalıştırın.")
+    else:
+        m = json.loads(p.read_text(encoding="utf-8"))
+        best = m["en_iyi"]
+        GIRDI = {"baslik": "Yalnız başlık", "konu": "Başlık + konu", "tam": "Başlık + konu + tam metin"}
+        st.markdown(
+            f"**En iyi model (alt kategori):** {best['model']} · girdi: {GIRDI.get(best['girdi'], best['girdi'])} "
+            f"· {best['sinif']} sınıf, {best['ornek']} örnek"
+        )
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Macro F1", f"{best['macro_f1']:.3f}")
+        c2.metric("Doğruluk", f"{best['accuracy']:.3f}")
+        c3.metric(
+            "Çoğunluk sınıfı tabanı",
+            f"{m['veri']['alt_kategori']['cogunluk_taban_accuracy']:.3f}",
+            help="Her ilana en sık görülen kategoriyi atayan basit tahminin doğruluğu",
+        )
+        res = pd.DataFrame(m["deneyler"])
+        res["girdi"] = res["girdi"].map(lambda g: GIRDI.get(g, g))
+        for hedef, ad in (("alt_kategori", "Alt kategori"), ("ihale_turu", "İhale türü")):
+            sub = res[res["hedef"] == hedef]
+            fig = px.bar(
+                sub,
+                x="macro_f1",
+                y="model",
+                color="girdi",
+                barmode="group",
+                orientation="h",
+                color_discrete_sequence=SERIES,
+                title=f"{ad} sınıflandırma — Macro F1 (5 katlı CV)",
+                hover_data=["accuracy", "weighted_f1", "ornek", "sinif"],
+            )
+            st.plotly_chart(fig_style(fig, 380), width="stretch")
+
+        dog = (m.get("gereksinim") or {}).get("dogrulama_100")
+        if dog:
+            st.divider()
+            st.subheader(f"Gereksinim çıkarımı doğrulaması ({dog['ilan_sayisi']} elle etiketlenmiş ilan)")
+            d1, d2, d3, d4 = st.columns(4)
+            v1_f1 = dog.get("v1_macro_f1")
+            d1.metric("Macro F1 (v2)", f"{dog['macro_f1']:.3f}", f"+{dog['macro_f1'] - v1_f1:.3f} (v1: {v1_f1:.3f})" if v1_f1 else None)
+            d2.metric("Micro F1", f"{dog['micro_f1']:.3f}")
+            d3.metric("Macro Precision", f"{dog['macro_precision']:.3f}")
+            d4.metric("Macro Recall", f"{dog['macro_recall']:.3f}")
+            df_dog = pd.DataFrame(dog["alan_bazli"])
+            st.dataframe(
+                df_dog[["ad", "destek", "tp", "fp", "fn", "precision", "recall", "f1", "accuracy"]],
+                hide_index=True,
+                width="stretch",
+            )

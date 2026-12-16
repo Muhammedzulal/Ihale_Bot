@@ -63,25 +63,35 @@ def run_analysis(retrain: bool = True) -> dict:
         db.log_run(conn, "analyze", started, 0, n, 0, f"{time.time() - t0:.1f} sn")
     out = {"analiz_edilen": n, "anomali": sum(r["anomali_mi"] for r in rows),
            "yuksek_risk": sum(r["risk_seviye"] == "Yüksek" for r in rows), "sure_sn": round(time.time() - t0, 1)}
+    from ..services.analyzer_cache import analyzer_cache
+    analyzer_cache.invalidate()
     log.info("Analiz tamamlandı: %s", out)
     return out
 
 
 def analyze_text(text: str, k: int = 5) -> dict:
     """Tek bir şartname/ilan metnini (ör. yüklenen PDF) analiz eder: gereksinimler, tahmini kategori, benzerler."""
+    from ..services.analyzer_cache import analyzer_cache
+
     req = req_mod.extract(text)
     result = {"gereksinimler": req, "ozet": req_mod.summary_lines(req)}
     fake = {"baslik": "", "konu": text[:3000], "metin": text}
-    if MODEL_PATH.exists():
-        model = CategoryModel.load(MODEL_PATH)
+    model = analyzer_cache.get_model(MODEL_PATH)
+    if model is not None:
         cat, conf = model.predict([fake])[0]
         result["tahmini_kategori"], result["kategori_guven"] = cat, round(conf, 3)
-    with db.connect() as conn:
-        records = db.all_ihaleler(conn)
-        if records:
-            sim = SimilarityIndex(records)
-            hits = sim.query(text[:5000], k=k)
-            by_id = {r["id"]: r for r in records}
-            result["benzer_ihaleler"] = [{"id": h["id"], "skor": h["skor"], "baslik": by_id[h["id"]]["baslik"],
-                                          "kurum": by_id[h["id"]]["kurum"], "il": by_id[h["id"]]["il"]} for h in hits]
+    sim, by_id = analyzer_cache.get_similarity()
+    if sim is not None:
+        hits = sim.query(text[:5000], k=k)
+        result["benzer_ihaleler"] = [
+            {
+                "id": h["id"],
+                "skor": h["skor"],
+                "baslik": by_id[h["id"]]["baslik"],
+                "kurum": by_id[h["id"]]["kurum"],
+                "il": by_id[h["id"]]["il"],
+            }
+            for h in hits
+            if h["id"] in by_id
+        ]
     return json.loads(json.dumps(result, ensure_ascii=False, default=str))

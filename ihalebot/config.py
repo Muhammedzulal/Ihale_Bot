@@ -48,6 +48,14 @@ SMTP_PASS = os.environ.get("SMTP_PASS", "")
 MAIL_TO = os.environ.get("MAIL_TO", "")
 NOTIFY_RULES_FILE = CONFIG_DIR / "bildirim_kurallari.json"
 
+# Güvenlik, API ve Canlıya Alma
+SECRET_KEY = os.environ.get("IHALEBOT_SECRET_KEY", "dev-insecure-change-me-in-production")
+TOKEN_EXPIRE_HOURS = int(os.environ.get("IHALEBOT_TOKEN_EXPIRE_HOURS", "72"))
+CORS_ORIGINS = [o.strip() for o in os.environ.get("IHALEBOT_CORS_ORIGINS", "*").split(",") if o.strip()]
+ALLOW_INSECURE_SSL = os.environ.get("IHALEBOT_ALLOW_INSECURE_SSL", "false").lower() in ("1", "true", "yes")
+API_BASE_URL = os.environ.get("IHALEBOT_API_URL", "http://127.0.0.1:8000")
+ADMIN_API_KEY = os.environ.get("IHALEBOT_ADMIN_API_KEY", "")
+
 
 def reload_env() -> None:
     """Çalışma sırasında güncellenen .env bildirim ayarlarını yeniden yükler."""

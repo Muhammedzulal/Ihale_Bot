@@ -1,9 +1,37 @@
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
 .venv/
 venv/
+env/
+
+# Ortam ve gizli anahtarlar
 .env
+.env.*
+!.env.example
+
+# Veri tabanı ve üretilen ikili dosyalar
 data/*.db
 data/*.db-journal
+data/*.db-wal
+data/*.db-shm
 models/
+
+# Test & coverage
 .pytest_cache/
+.coverage
+htmlcov/
+
+# IDE & İşletim Sistemi
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

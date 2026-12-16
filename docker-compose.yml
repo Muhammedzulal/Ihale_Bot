@@ -1,0 +1,67 @@
+services:
+  api:
+    build: .
+    container_name: ihalebot-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - IHALEBOT_DB=/app/data/ihaleler.db
+    ports:
+      - "8000:8000"
+    volumes:
+      - ihale_data:/app/data
+      - ihale_models:/app/models
+      - ./config:/app/config
+    command: ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/saglik"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  dashboard:
+    build: .
+    container_name: ihalebot-dashboard
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      - IHALEBOT_DB=/app/data/ihaleler.db
+      - IHALEBOT_API_URL=http://api:8000
+    ports:
+      - "8501:8501"
+    volumes:
+      - ihale_data:/app/data
+      - ihale_models:/app/models
+      - ./config:/app/config
+    command:
+      [
+        "streamlit",
+        "run",
+        "dashboard/app.py",
+        "--server.address=0.0.0.0",
+        "--server.port=8501",
+        "--server.headless=true",
+      ]
+
+  scheduler:
+    build: .
+    container_name: ihalebot-scheduler
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - IHALEBOT_DB=/app/data/ihaleler.db
+    volumes:
+      - ihale_data:/app/data
+      - ihale_models:/app/models
+      - ./config:/app/config
+    command: ["python", "-m", "ihalebot", "schedule", "--hours", "6", "--pages", "15"]
+
+volumes:
+  ihale_data:
+  ihale_models:

@@ -92,21 +92,45 @@ Sayfa başına en fazla 20 kayıt döner. İstekler arasında varsayılan 0,4 sn
 Şartname dokümanlarının kendisi EKAP'ta (giriş gerektirir) olduğundan sistem ilan metnini analiz eder;
 elde edilen şartname PDF/DOCX dosyaları `sartname` komutu veya panelden yüklenerek analiz edilir.
 
+## Canlıya Alma (Docker Compose)
+
+Üretim/canlı ortamda **API**, **Web Paneli** ve **Otomatik Zamanlayıcı (Scheduler)** tek komutla ayağa kalkar:
+
+```bash
+copy .env.example .env    # IHALEBOT_SECRET_KEY ve bildirim bilgilerini doldurun
+docker compose up -d --build
+```
+
+Servisler:
+* **Web Paneli (Şirket Portalı):** `http://localhost:8501`
+* **REST API & Swagger:** `http://localhost:8000/docs`
+* **Scheduler:** 6 saatte bir `collect + analyze + notify + notify_companies` çalıştırır.
+
+## Şirket Portalı & Uygunluk Otomasyonu (v2.0)
+
+* **Kayıt & Giriş (`/auth/kayit`, `/auth/giris`):** Şirketler kendi hesaplarını oluşturur (PBKDF2-SHA256 parola hashleme + HMAC-SHA256 imzalı Bearer token).
+* **Otomatik İhale Uygunluk Motoru (`ihalebot/services/matcher.py`):** Şirketin sahip olduğu belgeler (ISO 9001/27001/14001/45001, TSE, CE, yetki belgesi vb.), iş deneyimi kapasitesi, hedef il/tür/kategori ve anahtar kelimeleri ilanların NLP çıktılarıyla karşılaştırılır; her ihale için 0–100 **Uygunluk Skoru**, **Karar (`Uygun` / `Koşullu Uygun` / `Uygun Değil`)** ve **Eksik Belge** listesi üretilir.
+* **İhale Takip Panosu (`/sirket/takip`):** Şirketler uygun buldukları ihaleleri `İnceleniyor → Hazırlanıyor → Teklif Verildi → Kazanıldı` akışında notlarıyla takip edebilir.
+* **Şirket Bazlı Bildirim Kuralları (`/sirket/kurallar`):** Her şirket kendi `min_uygunluk` eşiği, Telegram Chat ID ve e-posta adresine göre bağımsız bildirim kuralları tanımlayabilir.
+
 ## API uç noktaları
 
 | Uç nokta | Açıklama |
 |---|---|
+| `POST /auth/kayit`, `POST /auth/giris`, `GET /auth/ben` | Şirket kaydı, giriş ve oturum bilgisi |
+| `GET /sirket/profil`, `PUT /sirket/profil` | Şirket uygunluk profili yönetimi |
+| `GET /sirket/uygun-ihaleler` | Şirket profiline göre uygunluk skorlu ve sıralı aktif ihaleler |
+| `GET/POST/DELETE /sirket/takip` | Şirket ihale takip (CRM) listesi |
+| `GET/POST/PUT/DELETE /sirket/kurallar` | Şirket bazlı bildirim kuralları CRUD |
 | `GET /ihaleler` | filtreli liste (`q, il, tur, kategori, baslangic, bitis, min_risk, sadece_anomali, sadece_aktif, limit, offset`) |
-| `GET /ihaleler/{id}` | detay + gereksinimler + risk + anomali + benzer ihaleler |
+| `GET /ihaleler/{id}` | detay + gereksinimler + risk + anomali + benzer ihaleler (+ girişli şirket için uygunluk) |
 | `GET /istatistikler` | tür / il / kategori / günlük dağılımlar |
-| `GET /filtreler` | filtre seçenekleri |
-| `GET /anomaliler` | anomali işaretli ihaleler |
+| `GET /filtreler`, `GET /belge-katalogu` | filtre ve belge seçenekleri |
+| `GET /anomaliler`, `POST /anomaliler/{id}/geri-bildirim` | anomali listesi ve insan geri bildirimi |
 | `GET /model/metrikler` | deney sonuçları |
-| `POST /sartname/analiz` | dosya yükleyerek şartname analizi |
-| `POST /gorevler/calistir` | toplama+analiz+bildirim işini arka planda başlatır |
-| `GET /bildirimler/kurallar` | tanımlı bildirim kuralları ve kanal hazırlık durumu |
-| `GET /bildirimler/onizleme` | kurallarla eşleşen aktif ihalelerin bildirim önizlemesi |
-| `POST /bildirimler/test` | tek mesajlık canlı test bildirimi gönderir |
+| `POST /sartname/analiz` | önbellekli dosya yükleme ile şartname analizi (+ şirket uygunluğu) |
+| `POST /gorevler/calistir` | kilitli arka plan toplama+analiz+bildirim işi (yetki gerektirir) |
+| `GET /bildirimler/kurallar`, `GET /bildirimler/onizleme`, `POST /bildirimler/test` | bildirim kuralları, önizleme ve test |
 
 ## Bildirimler
 

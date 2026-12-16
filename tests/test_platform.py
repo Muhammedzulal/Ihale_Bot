@@ -1,0 +1,231 @@
+"""Çok kullanıcılı şirket platformu, kimlik doğrulama, uygunluk motoru ve API testleri."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+FIX = json.loads((Path(__file__).parent / "fixtures" / "ornek_ilanlar.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture()
+def tmp_db(tmp_path, monkeypatch):
+    from ihalebot import config
+    from ihalebot.services.analyzer_cache import analyzer_cache
+
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "platform_test.db")
+    monkeypatch.setattr(config, "SECRET_KEY", "test-secret-key-123456")
+    monkeypatch.setattr(config, "ADMIN_API_KEY", "secret-admin-key")
+    analyzer_cache.invalidate()
+    return tmp_path / "platform_test.db"
+
+
+def test_auth_service_register_login_and_token(tmp_db):
+    from ihalebot.auth import AuthError, auth_service
+
+    sirket, token = auth_service.register(
+        ad="Anadolu Yazılım A.Ş.",
+        eposta="ihale@anadoluyazilim.com",
+        sifre="GucluSifre123",
+        iller=["ANKARA"],
+        anahtar_kelimeler=["yazılım", "sunucu"],
+        belgeler=["iso_9001", "iso_27001"],
+    )
+    assert sirket["ad"] == "Anadolu Yazılım A.Ş."
+    assert "sifre_hash" not in sirket
+    assert token.count(".") == 2
+
+    # Aynı e-posta ile tekrar kayıt engellenmeli
+    with pytest.raises(AuthError):
+        auth_service.register(ad="Diğer", eposta="ihale@anadoluyazilim.com", sifre="123456")
+
+    # Yanlış şifre reddedilmeli
+    with pytest.raises(AuthError):
+        auth_service.login("ihale@anadoluyazilim.com", "yanlis")
+
+    # Doğru giriş ve token doğrulama
+    s2, tok2 = auth_service.login("ihale@anadoluyazilim.com", "GucluSifre123")
+    assert s2["id"] == sirket["id"]
+    loaded = auth_service.get_company_from_token(tok2)
+    assert loaded["eposta"] == "ihale@anadoluyazilim.com"
+
+
+def test_eligibility_matcher_decisions():
+    from ihalebot.services.matcher import EligibilityMatcher
+
+    matcher = EligibilityMatcher()
+    company = {
+        "iller": ["ANKARA", "İSTANBUL"],
+        "turler": ["Mal Alımı", "Kiralama ve Hizmet Alımı"],
+        "kategoriler": [],
+        "anahtar_kelimeler": ["yazılım", "sunucu"],
+        "belgeler": ["iso_9001", "iso_27001"],
+        "max_is_deneyim_orani": 40,
+        "yerli_istekli": True,
+        "numune_verebilir": True,
+        "mali_yeterlik_var": True,
+        "max_risk": 70,
+    }
+
+    # 1) Doğrudan uygun ihale
+    t_ok = {
+        "id": "1",
+        "baslik": "Kurumsal Yazılım ve Sunucu Bakım Hizmeti",
+        "il": "ANKARA",
+        "ihale_turu": "Kiralama ve Hizmet Alımı",
+        "risk_skoru": 20,
+        "gereksinimler": {
+            "is_deneyim_orani": 30,
+            "sadece_yerli": True,
+            "mali_yeterlik_istenmiyor": True,
+            "belgeler": [{"kod": "iso_27001", "ad": "ISO 27001 Bilgi Güvenliği"}],
+        },
+    }
+    res_ok = matcher.evaluate(company, t_ok)
+    assert res_ok.karar == "Uygun"
+    assert res_ok.uygunluk_skoru >= 85
+    assert not res_ok.eksik_belgeler and not res_ok.engeller
+
+    # 2) Eksik belgeli -> Koşullu Uygun
+    t_cond = {
+        **t_ok,
+        "id": "2",
+        "gereksinimler": {
+            "is_deneyim_orani": 30,
+            "sadece_yerli": True,
+            "mali_yeterlik_istenmiyor": True,
+            "belgeler": [{"kod": "tse", "ad": "TSE / Türk Standartları belgesi"}],
+        },
+    }
+    res_cond = matcher.evaluate(company, t_cond)
+    assert res_cond.karar == "Koşullu Uygun"
+    assert "TSE / Türk Standartları belgesi" in res_cond.eksik_belgeler
+
+    # 3) İş deneyimi kapasitesini aşan -> Uygun Değil
+    t_no = {
+        **t_ok,
+        "id": "3",
+        "gereksinimler": {"is_deneyim_orani": 80, "sadece_yerli": True, "belgeler": []},
+    }
+    res_no = matcher.evaluate(company, t_no)
+    assert res_no.karar == "Uygun Değil"
+    assert any("İş deneyimi" in e for e in res_no.engeller)
+
+
+def test_turkish_case_insensitive_search(tmp_db):
+    from ihalebot import db
+    from ihalebot.collector.parser import parse_ad
+
+    rec = parse_ad(FIX[0]["ad"], FIX[0]["detail"])
+    rec["id"] = "tr_1"
+    rec["baslik"] = "İSTANBUL Şehir İçi Işıklandırma İşleri"
+    with db.connect() as conn:
+        db.upsert_ihaleler(conn, [rec])
+        total1, _ = db.search(conn, q="istanbul")
+        total2, _ = db.search(conn, q="ışıklandırma")
+        assert total1 == 1 and total2 == 1
+
+
+def test_company_portal_api_end_to_end(tmp_db, monkeypatch):
+    from fastapi.testclient import TestClient
+    from api.main import app
+    from ihalebot import db
+    from ihalebot.analysis.requirements import extract
+    from ihalebot.collector.parser import parse_ad
+    from ihalebot.notify import notify_companies
+
+    rec = parse_ad(FIX[0]["ad"], FIX[0]["detail"])
+    rec["id"] = "ihale_100"
+    rec["baslik"] = "Kuru Gıda ve Yazılım Alımı"
+    rec["il"] = "ADANA"
+    rec["ihale_tarihi"] = "2999-01-01 10:00"
+    req = extract(rec["metin"])
+    with db.connect() as conn:
+        db.upsert_ihaleler(conn, [rec])
+        db.upsert_analizler(conn, [{
+            "ihale_id": "ihale_100",
+            "tahmini_kategori": "Gıda",
+            "kategori_guven": 0.91,
+            "gereksinimler": req,
+            "risk_skoru": 20.0,
+            "risk_seviye": "Düşük",
+            "risk_nedenleri": [],
+            "anomali_skoru": 0.1,
+            "anomali_mi": 0,
+            "anomali_nedenleri": [],
+            "benzerler": [],
+        }])
+
+    client = TestClient(app)
+
+    # Yetkisiz arka plan görevi engellenmeli
+    assert client.post("/gorevler/calistir").status_code == 403
+
+    # 1) Şirket kaydı
+    reg = client.post("/auth/kayit", json={
+        "ad": "Çukurova Gıda Ltd.",
+        "eposta": "teklif@cukurovagida.com",
+        "sifre": "Sifre1234",
+        "iller": ["ADANA"],
+        "anahtar_kelimeler": ["kuru gıda"],
+        "belgeler": ["iso_9001"],
+        "max_is_deneyim_orani": 50,
+    })
+    assert reg.status_code == 200
+    token = reg.json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 2) Oturum ve profil güncelleme
+    assert client.get("/auth/ben", headers=headers).json()["ad"] == "Çukurova Gıda Ltd."
+    upd = client.put("/sirket/profil", headers=headers, json={"telegram_chat_id": "999888"})
+    assert upd.status_code == 200 and upd.json()["telegram_chat_id"] == "999888"
+
+    # 3) Şirkete uygun ihaleler
+    uyg = client.get("/sirket/uygun-ihaleler", headers=headers)
+    assert uyg.status_code == 200
+    assert uyg.json()["toplam"] == 1
+    assert uyg.json()["kayitlar"][0]["uygunluk"]["uygunluk_skoru"] >= 70
+
+    # 4) İhale takip (CRM)
+    tk = client.post("/sirket/takip", headers=headers, json={
+        "ihale_id": "ihale_100", "durum": "hazirlaniyor", "notlar": "Teklif dosyası açıldı"
+    })
+    assert tk.status_code == 200 and tk.json()["durum"] == "hazirlaniyor"
+    assert len(client.get("/sirket/takip", headers=headers).json()["kayitlar"]) == 1
+    assert client.delete("/sirket/takip/ihale_100", headers=headers).status_code == 200
+
+    # 5) Şirket bildirim kuralı CRUD + multi-tenant bildirim
+    kr = client.post("/sirket/kurallar", headers=headers, json={
+        "ad": "Adana Gıda Kuralı",
+        "anahtar_kelimeler": ["kuru gıda"],
+        "iller": ["ADANA"],
+        "min_uygunluk": 50,
+        "kanallar": ["telegram"],
+    })
+    assert kr.status_code == 200
+    rule_id = kr.json()["id"]
+    assert len(client.get("/sirket/kurallar", headers=headers).json()["kurallar"]) == 1
+
+    sent_msgs = []
+    monkeypatch.setattr("ihalebot.notify.send_telegram", lambda txt, chat_id=None: sent_msgs.append((chat_id, txt)))
+    nc = notify_companies()
+    assert nc["gonderilen"] == 1
+    assert sent_msgs[0][0] == "999888"
+    assert "Şirket uygunluğu" in sent_msgs[0][1]
+
+    assert client.put(f"/sirket/kurallar/{rule_id}", headers=headers, json={"aktif": False}).json()["aktif"] is False
+    assert client.delete(f"/sirket/kurallar/{rule_id}", headers=headers).status_code == 200
+
+    # 6) Anomali geri bildirimi
+    fb = client.post("/anomaliler/ihale_100/geri-bildirim", headers=headers, json={"etiket": "normal", "aciklama": "Standart gıda alımı"})
+    assert fb.status_code == 200 and fb.json()["etiket"] == "normal"
+
+    # 7) Şartname analizinde girişli şirket için uygunluk dönmesi
+    sart = client.post(
+        "/sartname/analiz",
+        headers=headers,
+        files={"dosya": ("sartname.txt", FIX[0]["detail"]["text"].encode("utf-8"), "text/plain")},
+    )
+    assert sart.status_code == 200
+    assert "uygunluk" in sart.json()

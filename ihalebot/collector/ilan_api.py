@@ -65,12 +65,17 @@ class RequestsBackend:
                 r.raise_for_status()
                 return r.json()
             except requests.exceptions.SSLError as e:
-                # Sunucunun sertifika zinciri bazı sistemlerde eksik görünebiliyor.
-                log.warning("SSL doğrulaması başarısız (%s); doğrulamasız tekrar deneniyor.", e)
-                import urllib3
-                urllib3.disable_warnings()
-                self.verify = False
-                last = e
+                if config.ALLOW_INSECURE_SSL:
+                    log.warning("SSL doğrulaması başarısız (%s); IHALEBOT_ALLOW_INSECURE_SSL=true olduğu için doğrulamasız tekrar deneniyor.", e)
+                    import urllib3
+                    urllib3.disable_warnings()
+                    self.verify = False
+                    last = e
+                else:
+                    raise RuntimeError(
+                        f"SSL sertifika doğrulaması başarısız ({e}). "
+                        "Geliştirme ortamında geçici olarak IHALEBOT_ALLOW_INSECURE_SSL=true ayarlayabilirsiniz."
+                    ) from e
             except Exception as e:  # noqa: BLE001
                 last = e
                 wait = 2 ** attempt + random.random()

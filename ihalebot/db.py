@@ -79,6 +79,68 @@ CREATE TABLE IF NOT EXISTS calisma_log (
     hata        INTEGER,
     notlar      TEXT
 );
+
+CREATE TABLE IF NOT EXISTS sirketler (
+    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+    ad                    TEXT NOT NULL,
+    vergi_no              TEXT,
+    eposta                TEXT NOT NULL UNIQUE,
+    sifre_hash            TEXT NOT NULL,
+    rol                   TEXT NOT NULL DEFAULT 'company',
+    aktif                 INTEGER NOT NULL DEFAULT 1,
+    iller                 TEXT NOT NULL DEFAULT '[]',       -- JSON liste
+    turler                TEXT NOT NULL DEFAULT '[]',       -- JSON liste
+    kategoriler           TEXT NOT NULL DEFAULT '[]',       -- JSON liste
+    anahtar_kelimeler     TEXT NOT NULL DEFAULT '[]',       -- JSON liste
+    belgeler              TEXT NOT NULL DEFAULT '[]',       -- JSON liste (ISO, TSE, CE vb. kodlar)
+    max_is_deneyim_orani  INTEGER NOT NULL DEFAULT 50,      -- şirketin karşılayabildiği azami iş deneyimi %
+    yerli_istekli         INTEGER NOT NULL DEFAULT 1,
+    numune_verebilir      INTEGER NOT NULL DEFAULT 1,
+    mali_yeterlik_var     INTEGER NOT NULL DEFAULT 1,
+    max_risk              INTEGER NOT NULL DEFAULT 80,
+    telegram_chat_id      TEXT,
+    bildirim_eposta       TEXT,
+    olusturma_zamani      TEXT,
+    guncelleme_zamani     TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_sirket_eposta ON sirketler(eposta);
+
+CREATE TABLE IF NOT EXISTS ihale_takip (
+    sirket_id         INTEGER NOT NULL REFERENCES sirketler(id) ON DELETE CASCADE,
+    ihale_id          TEXT NOT NULL REFERENCES ihaleler(id) ON DELETE CASCADE,
+    durum             TEXT NOT NULL DEFAULT 'inceleniyor',
+    notlar            TEXT NOT NULL DEFAULT '',
+    uygunluk_skoru    REAL,
+    olusturma_zamani  TEXT,
+    guncelleme_zamani TEXT,
+    PRIMARY KEY (sirket_id, ihale_id)
+);
+
+CREATE TABLE IF NOT EXISTS sirket_bildirim_kurallari (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    sirket_id         INTEGER NOT NULL REFERENCES sirketler(id) ON DELETE CASCADE,
+    ad                TEXT NOT NULL,
+    anahtar_kelimeler TEXT NOT NULL DEFAULT '[]',
+    iller             TEXT NOT NULL DEFAULT '[]',
+    turler            TEXT NOT NULL DEFAULT '[]',
+    kategoriler       TEXT NOT NULL DEFAULT '[]',
+    max_risk          INTEGER NOT NULL DEFAULT 100,
+    min_uygunluk      INTEGER NOT NULL DEFAULT 50,
+    kanallar          TEXT NOT NULL DEFAULT '["telegram"]',
+    aktif             INTEGER NOT NULL DEFAULT 1,
+    olusturma_zamani  TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_kural_sirket ON sirket_bildirim_kurallari(sirket_id);
+
+CREATE TABLE IF NOT EXISTS anomali_geri_bildirim (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    sirket_id        INTEGER REFERENCES sirketler(id) ON DELETE SET NULL,
+    ihale_id         TEXT NOT NULL REFERENCES ihaleler(id) ON DELETE CASCADE,
+    etiket           TEXT NOT NULL,  -- 'gercek_anomali' | 'normal'
+    aciklama         TEXT NOT NULL DEFAULT '',
+    olusturma_zamani TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_anomali_fb_ihale ON anomali_geri_bildirim(ihale_id);
 """
 
 IHALE_COLUMNS = [
@@ -87,8 +149,20 @@ IHALE_COLUMNS = [
     "alt_kategori", "kategoriler", "konu", "metin", "url", "kaynak",
     "yaklasik_maliyet", "teminat", "goruntulenme", "dosyalar",
 ]
-JSON_FIELDS = {"kategoriler", "dosyalar", "gereksinimler", "risk_nedenleri",
-               "anomali_nedenleri", "benzerler"}
+JSON_FIELDS = {
+    "kategoriler", "dosyalar", "gereksinimler", "risk_nedenleri",
+    "anomali_nedenleri", "benzerler", "iller", "turler",
+    "anahtar_kelimeler", "belgeler", "kanallar",
+}
+TAKIP_DURUMLARI = ("inceleniyor", "hazirlaniyor", "teklif_verildi", "katilinmayacak", "kazanildi", "kaybedildi")
+
+_INITIALIZED_DBS: set[str] = set()
+
+
+def _sql_tr_lower(s: str | None) -> str:
+    if not s:
+        return ""
+    return s.replace("İ", "i").replace("I", "ı").lower()
 
 
 def now() -> str:
@@ -97,15 +171,25 @@ def now() -> str:
 
 @contextmanager
 def connect(db_path: Path | str | None = None):
-    path = Path(db_path or config.DB_PATH)
+    path = Path(db_path or config.DB_PATH).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
+    key = str(path)
+    existed = path.exists()
+    conn = sqlite3.connect(path, timeout=15.0)
     conn.row_factory = sqlite3.Row
+    conn.create_function("tr_lower", 1, _sql_tr_lower)
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 15000")
     try:
-        conn.executescript(SCHEMA)
+        if not existed or key not in _INITIALIZED_DBS:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.executescript(SCHEMA)
+            _INITIALIZED_DBS.add(key)
         yield conn
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
@@ -198,8 +282,11 @@ def search(conn, q: str | None = None, il: str | None = None, tur: str | None = 
     """Filtreli arama. (toplam, kayitlar) döndürür. Kayıtlarda analiz alanları da bulunur."""
     where, params = [], {}
     if q:
-        where.append("(i.baslik LIKE :q OR i.kurum LIKE :q OR i.konu LIKE :q OR i.ikn LIKE :q)")
-        params["q"] = f"%{q}%"
+        where.append(
+            "(tr_lower(i.baslik) LIKE :q OR tr_lower(i.kurum) LIKE :q "
+            "OR tr_lower(i.konu) LIKE :q OR tr_lower(i.ikn) LIKE :q)"
+        )
+        params["q"] = f"%{_sql_tr_lower(q)}%"
     if il:
         where.append("i.il = :il"); params["il"] = il
     if tur:
@@ -270,3 +357,274 @@ def stats(conn) -> dict[str, Any]:
 def distinct(conn, column: str) -> list[str]:
     assert column in {"il", "ihale_turu", "alt_kategori", "kategori", "ihale_usulu"}
     return [r[0] for r in conn.execute(f"SELECT DISTINCT {column} FROM ihaleler WHERE {column} IS NOT NULL ORDER BY 1")]
+
+
+# ----------------------------------------------------------------- OOP Repository Katmanı
+
+class CompanyRepository:
+    """Şirket hesapları ve ihale uygunluk profili için veri erişim sınıfı."""
+
+    PROFILE_FIELDS = (
+        "ad", "vergi_no", "iller", "turler", "kategoriler", "anahtar_kelimeler",
+        "belgeler", "max_is_deneyim_orani", "yerli_istekli", "numune_verebilir",
+        "mali_yeterlik_var", "max_risk", "telegram_chat_id", "bildirim_eposta",
+    )
+
+    def __init__(self, conn: sqlite3.Connection):
+        self.conn = conn
+
+    @staticmethod
+    def _public(rec: dict | None) -> dict | None:
+        if rec is None:
+            return None
+        out = dict(rec)
+        out.pop("sifre_hash", None)
+        for flag in ("aktif", "yerli_istekli", "numune_verebilir", "mali_yeterlik_var"):
+            if flag in out and out[flag] is not None:
+                out[flag] = bool(out[flag])
+        return out
+
+    def create(self, ad: str, eposta: str, sifre_hash: str, vergi_no: str | None = None,
+               rol: str = "company", **profile_kwargs) -> dict:
+        ts = now()
+        data = {
+            "ad": ad.strip(),
+            "vergi_no": (vergi_no or "").strip() or None,
+            "eposta": eposta.strip().lower(),
+            "sifre_hash": sifre_hash,
+            "rol": rol,
+            "iller": profile_kwargs.get("iller") or [],
+            "turler": profile_kwargs.get("turler") or [],
+            "kategoriler": profile_kwargs.get("kategoriler") or [],
+            "anahtar_kelimeler": profile_kwargs.get("anahtar_kelimeler") or [],
+            "belgeler": profile_kwargs.get("belgeler") or [],
+            "max_is_deneyim_orani": int(profile_kwargs.get("max_is_deneyim_orani", 50)),
+            "yerli_istekli": int(bool(profile_kwargs.get("yerli_istekli", True))),
+            "numune_verebilir": int(bool(profile_kwargs.get("numune_verebilir", True))),
+            "mali_yeterlik_var": int(bool(profile_kwargs.get("mali_yeterlik_var", True))),
+            "max_risk": int(profile_kwargs.get("max_risk", 80)),
+            "telegram_chat_id": profile_kwargs.get("telegram_chat_id") or None,
+            "bildirim_eposta": profile_kwargs.get("bildirim_eposta") or eposta.strip().lower(),
+            "ts": ts,
+        }
+        enc = _encode(data)
+        cur = self.conn.execute(
+            """INSERT INTO sirketler (
+                ad, vergi_no, eposta, sifre_hash, rol, iller, turler, kategoriler,
+                anahtar_kelimeler, belgeler, max_is_deneyim_orani, yerli_istekli,
+                numune_verebilir, mali_yeterlik_var, max_risk, telegram_chat_id,
+                bildirim_eposta, olusturma_zamani, guncelleme_zamani
+            ) VALUES (
+                :ad, :vergi_no, :eposta, :sifre_hash, :rol, :iller, :turler, :kategoriler,
+                :anahtar_kelimeler, :belgeler, :max_is_deneyim_orani, :yerli_istekli,
+                :numune_verebilir, :mali_yeterlik_var, :max_risk, :telegram_chat_id,
+                :bildirim_eposta, :ts, :ts
+            )""",
+            enc,
+        )
+        return self.get_by_id(cur.lastrowid)
+
+    def get_by_email(self, eposta: str, include_hash: bool = False) -> dict | None:
+        row = self.conn.execute(
+            "SELECT * FROM sirketler WHERE eposta = ?", (eposta.strip().lower(),)
+        ).fetchone()
+        dec = _decode(row)
+        return dec if include_hash else self._public(dec)
+
+    def get_by_id(self, sirket_id: int, include_hash: bool = False) -> dict | None:
+        row = self.conn.execute("SELECT * FROM sirketler WHERE id = ?", (sirket_id,)).fetchone()
+        dec = _decode(row)
+        return dec if include_hash else self._public(dec)
+
+    def list_active(self) -> list[dict]:
+        rows = self.conn.execute("SELECT * FROM sirketler WHERE aktif = 1 ORDER BY id").fetchall()
+        return [self._public(_decode(r)) for r in rows]
+
+    def update_profile(self, sirket_id: int, updates: dict) -> dict | None:
+        filtered = {k: v for k, v in updates.items() if k in self.PROFILE_FIELDS and v is not None}
+        if not filtered:
+            return self.get_by_id(sirket_id)
+        for flag in ("yerli_istekli", "numune_verebilir", "mali_yeterlik_var"):
+            if flag in filtered:
+                filtered[flag] = int(bool(filtered[flag]))
+        enc = _encode(filtered)
+        sets = ", ".join(f"{k} = :{k}" for k in enc)
+        self.conn.execute(
+            f"UPDATE sirketler SET {sets}, guncelleme_zamani = :ts WHERE id = :id",
+            {**enc, "ts": now(), "id": sirket_id},
+        )
+        return self.get_by_id(sirket_id)
+
+
+class TrackingRepository:
+    """Şirketlerin takip ettiği ihaleler (CRM / teklif hazırlık süreci)."""
+
+    def __init__(self, conn: sqlite3.Connection):
+        self.conn = conn
+
+    def upsert(self, sirket_id: int, ihale_id: str, durum: str = "inceleniyor",
+               notlar: str = "", uygunluk_skoru: float | None = None) -> dict:
+        if durum not in TAKIP_DURUMLARI:
+            raise ValueError(f"Geçersiz takip durumu: {durum}")
+        ts = now()
+        exists = self.conn.execute(
+            "SELECT 1 FROM ihale_takip WHERE sirket_id=? AND ihale_id=?", (sirket_id, ihale_id)
+        ).fetchone()
+        if exists:
+            self.conn.execute(
+                """UPDATE ihale_takip
+                   SET durum=?, notlar=?, uygunluk_skoru=COALESCE(?, uygunluk_skoru), guncelleme_zamani=?
+                   WHERE sirket_id=? AND ihale_id=?""",
+                (durum, notlar, uygunluk_skoru, ts, sirket_id, ihale_id),
+            )
+        else:
+            self.conn.execute(
+                """INSERT INTO ihale_takip (sirket_id, ihale_id, durum, notlar, uygunluk_skoru, olusturma_zamani, guncelleme_zamani)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (sirket_id, ihale_id, durum, notlar, uygunluk_skoru, ts, ts),
+            )
+        return self.get_one(sirket_id, ihale_id)
+
+    def get_one(self, sirket_id: int, ihale_id: str) -> dict | None:
+        row = self.conn.execute(
+            """SELECT t.*, i.baslik, i.kurum, i.il, i.ihale_turu, i.ihale_tarihi, i.url,
+                      a.risk_skoru, a.risk_seviye
+               FROM ihale_takip t
+               JOIN ihaleler i ON i.id = t.ihale_id
+               LEFT JOIN analizler a ON a.ihale_id = i.id
+               WHERE t.sirket_id = ? AND t.ihale_id = ?""",
+            (sirket_id, ihale_id),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def list_for_company(self, sirket_id: int, durum: str | None = None) -> list[dict]:
+        sql = """SELECT t.*, i.baslik, i.kurum, i.il, i.ihale_turu, i.alt_kategori,
+                        i.yayin_tarihi, i.ihale_tarihi, i.url, a.risk_skoru, a.risk_seviye
+                 FROM ihale_takip t
+                 JOIN ihaleler i ON i.id = t.ihale_id
+                 LEFT JOIN analizler a ON a.ihale_id = i.id
+                 WHERE t.sirket_id = ?"""
+        params: list[Any] = [sirket_id]
+        if durum:
+            sql += " AND t.durum = ?"
+            params.append(durum)
+        sql += " ORDER BY t.guncelleme_zamani DESC"
+        return [dict(r) for r in self.conn.execute(sql, params).fetchall()]
+
+    def delete(self, sirket_id: int, ihale_id: str) -> bool:
+        cur = self.conn.execute(
+            "DELETE FROM ihale_takip WHERE sirket_id=? AND ihale_id=?", (sirket_id, ihale_id)
+        )
+        return cur.rowcount > 0
+
+
+class RuleRepository:
+    """Şirket bazlı bildirim kuralları için CRUD deposu."""
+
+    def __init__(self, conn: sqlite3.Connection):
+        self.conn = conn
+
+    def list_for_company(self, sirket_id: int) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM sirket_bildirim_kurallari WHERE sirket_id=? ORDER BY id DESC", (sirket_id,)
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = _decode(r)
+            d["aktif"] = bool(d["aktif"])
+            out.append(d)
+        return out
+
+    def list_all_active(self) -> list[dict]:
+        rows = self.conn.execute(
+            """SELECT r.*, s.ad AS sirket_adi, s.telegram_chat_id, s.bildirim_eposta, s.eposta AS sirket_eposta
+               FROM sirket_bildirim_kurallari r
+               JOIN sirketler s ON s.id = r.sirket_id
+               WHERE r.aktif = 1 AND s.aktif = 1"""
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = _decode(r)
+            d["aktif"] = bool(d["aktif"])
+            out.append(d)
+        return out
+
+    def create(self, sirket_id: int, rule: dict) -> dict:
+        enc = _encode({
+            "sirket_id": sirket_id,
+            "ad": rule["ad"].strip(),
+            "anahtar_kelimeler": rule.get("anahtar_kelimeler") or [],
+            "iller": rule.get("iller") or [],
+            "turler": rule.get("turler") or [],
+            "kategoriler": rule.get("kategoriler") or [],
+            "max_risk": int(rule.get("max_risk", 100)),
+            "min_uygunluk": int(rule.get("min_uygunluk", 50)),
+            "kanallar": rule.get("kanallar") or ["telegram"],
+            "aktif": int(bool(rule.get("aktif", True))),
+            "ts": now(),
+        })
+        cur = self.conn.execute(
+            """INSERT INTO sirket_bildirim_kurallari
+               (sirket_id, ad, anahtar_kelimeler, iller, turler, kategoriler,
+                max_risk, min_uygunluk, kanallar, aktif, olusturma_zamani)
+               VALUES (:sirket_id, :ad, :anahtar_kelimeler, :iller, :turler, :kategoriler,
+                       :max_risk, :min_uygunluk, :kanallar, :aktif, :ts)""",
+            enc,
+        )
+        return self.get_one(cur.lastrowid, sirket_id)
+
+    def get_one(self, rule_id: int, sirket_id: int) -> dict | None:
+        row = self.conn.execute(
+            "SELECT * FROM sirket_bildirim_kurallari WHERE id=? AND sirket_id=?", (rule_id, sirket_id)
+        ).fetchone()
+        if not row:
+            return None
+        d = _decode(row)
+        d["aktif"] = bool(d["aktif"])
+        return d
+
+    def update(self, rule_id: int, sirket_id: int, updates: dict) -> dict | None:
+        allowed = ("ad", "anahtar_kelimeler", "iller", "turler", "kategoriler", "max_risk", "min_uygunluk", "kanallar", "aktif")
+        filtered = {k: v for k, v in updates.items() if k in allowed and v is not None}
+        if not filtered:
+            return self.get_one(rule_id, sirket_id)
+        if "aktif" in filtered:
+            filtered["aktif"] = int(bool(filtered["aktif"]))
+        enc = _encode(filtered)
+        sets = ", ".join(f"{k} = :{k}" for k in enc)
+        self.conn.execute(
+            f"UPDATE sirket_bildirim_kurallari SET {sets} WHERE id = :id AND sirket_id = :sid",
+            {**enc, "id": rule_id, "sid": sirket_id},
+        )
+        return self.get_one(rule_id, sirket_id)
+
+    def delete(self, rule_id: int, sirket_id: int) -> bool:
+        cur = self.conn.execute(
+            "DELETE FROM sirket_bildirim_kurallari WHERE id=? AND sirket_id=?", (rule_id, sirket_id)
+        )
+        return cur.rowcount > 0
+
+
+class FeedbackRepository:
+    """Anomali tespiti için insan geri bildirimi deposu."""
+
+    def __init__(self, conn: sqlite3.Connection):
+        self.conn = conn
+
+    def add(self, ihale_id: str, etiket: str, sirket_id: int | None = None, aciklama: str = "") -> dict:
+        if etiket not in ("gercek_anomali", "normal"):
+            raise ValueError("etiket 'gercek_anomali' veya 'normal' olmalıdır")
+        ts = now()
+        cur = self.conn.execute(
+            """INSERT INTO anomali_geri_bildirim (sirket_id, ihale_id, etiket, aciklama, olusturma_zamani)
+               VALUES (?, ?, ?, ?, ?)""",
+            (sirket_id, ihale_id, etiket, aciklama.strip(), ts),
+        )
+        return {"id": cur.lastrowid, "ihale_id": ihale_id, "etiket": etiket, "aciklama": aciklama.strip(), "olusturma_zamani": ts}
+
+    def summary_for_ihale(self, ihale_id: str) -> dict[str, int]:
+        rows = self.conn.execute(
+            "SELECT etiket, COUNT(*) AS n FROM anomali_geri_bildirim WHERE ihale_id=? GROUP BY etiket",
+            (ihale_id,),
+        ).fetchall()
+        return {r["etiket"]: r["n"] for r in rows}
