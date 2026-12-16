@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import time
 from datetime import datetime
+from html import escape
 
 import requests
 
@@ -113,15 +114,16 @@ class TelegramBotHandler:
             return "🔎 Lütfen aranacak kelimeyi yazın. Örnek:\n<code>/ara yazılım</code>"
         with db.connect() as conn:
             total, rows = db.search(conn, q=query, sadece_aktif=True, limit=5)
+        q_safe = escape(query)
         if not rows:
-            return f"🔎 <b>{query}</b> için aktif ihale bulunamadı."
-        lines = [f"🔎 <b>{query}</b> için {total} aktif ihaleden ilk {len(rows)} tanesi:\n"]
+            return f"🔎 <b>{q_safe}</b> için aktif ihale bulunamadı."
+        lines = [f"🔎 <b>{q_safe}</b> için {total} aktif ihaleden ilk {len(rows)} tanesi:\n"]
         for r in rows:
             risk = f" · Zorluk {r['risk_skoru']:.0f}/100" if r.get("risk_skoru") is not None else ""
             lines.append(
-                f"• <b>{r['baslik'][:90]}</b>\n"
-                f"  🏛 {r.get('kurum') or '-'} ({r.get('il') or '-'})\n"
-                f"  📅 {r.get('ihale_tarihi') or '-'}{risk}\n"
+                f"• <b>{escape((r.get('baslik') or '')[:90])}</b>\n"
+                f"  🏛 {escape(r.get('kurum') or '-')} ({escape(r.get('il') or '-')})\n"
+                f"  📅 {escape(r.get('ihale_tarihi') or '-')}{risk}\n"
                 f"  🔗 {r.get('url') or ''}"
             )
         return "\n".join(lines)
@@ -132,7 +134,7 @@ class TelegramBotHandler:
         with db.connect() as conn:
             company = db.CompanyRepository(conn).get_by_email(email)
             if not company:
-                return f"❌ <code>{email}</code> ile kayıtlı aktif şirket bulunamadı."
+                return f"❌ <code>{escape(email)}</code> ile kayıtlı aktif şirket bulunamadı."
             rows = [
                 db._decode(r)
                 for r in conn.execute(
@@ -144,15 +146,16 @@ class TelegramBotHandler:
                 ).fetchall()
             ]
         ranked = self.matcher.rank_tenders(company, rows, min_score=50, limit=5)
+        comp_name = escape(company["ad"])
         if not ranked:
-            return f"🏢 <b>{company['ad']}</b> için %50+ uygunlukta aktif ihale bulunamadı."
-        lines = [f"🎯 <b>{company['ad']}</b> için en uygun {len(ranked)} aktif ihale:\n"]
+            return f"🏢 <b>{comp_name}</b> için %50+ uygunlukta aktif ihale bulunamadı."
+        lines = [f"🎯 <b>{comp_name}</b> için en uygun {len(ranked)} aktif ihale:\n"]
         for r in ranked:
             u = r["uygunluk"]
-            eksik = f" · Eksik: {', '.join(u['eksik_belgeler'][:2])}" if u.get("eksik_belgeler") else ""
+            eksik = f" · Eksik: {escape(', '.join(u['eksik_belgeler'][:2]))}" if u.get("eksik_belgeler") else ""
             lines.append(
-                f"• <b>%{u['uygunluk_skoru']} ({u['karar']})</b> — {r['baslik'][:80]}\n"
-                f"  🏛 {r.get('kurum') or '-'} ({r.get('il') or '-'}){eksik}\n"
+                f"• <b>%{u['uygunluk_skoru']} ({escape(u['karar'])})</b> — {escape((r.get('baslik') or '')[:80])}\n"
+                f"  🏛 {escape(r.get('kurum') or '-')} ({escape(r.get('il') or '-')}){eksik}\n"
                 f"  🔗 {r.get('url') or ''}"
             )
         return "\n".join(lines)

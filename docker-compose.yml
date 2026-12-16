@@ -62,6 +62,20 @@ services:
       - ./config:/app/config
     command: ["python", "-m", "ihalebot", "schedule", "--hours", "6", "--pages", "15"]
 
+  bot:
+    build: .
+    container_name: ihalebot-telegram-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - IHALEBOT_DB=/app/data/ihaleler.db
+    volumes:
+      - ihale_data:/app/data
+      - ihale_models:/app/models
+      - ./config:/app/config
+    command: ["python", "-m", "ihalebot", "bot"]
+
 volumes:
   ihale_data:
   ihale_models:
