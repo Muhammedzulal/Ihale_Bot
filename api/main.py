@@ -336,6 +336,7 @@ def ihaleler(
 def ihale_detay(
     ihale_id: str,
     metin: bool = False,
+    piyasa: bool = Query(False, description="İhaleGlobal Açık Veri API'den ilin gerçek EKAP kırım/rekabet referansını ekle"),
     company: Optional[dict] = Depends(get_optional_company),
 ):
     with db.connect() as conn:
@@ -350,6 +351,9 @@ def ihale_detay(
     rec["anomali_geri_bildirim"] = fb
     if company:
         rec["uygunluk"] = _MATCHER.evaluate(company, rec).to_dict()
+    if piyasa and rec.get("il"):
+        from ihalebot.collector.ihaleglobal_api import ihaleglobal_client
+        rec["piyasa_referans"] = ihaleglobal_client.get_province_benchmark(rec.get("il"))
     return rec
 
 
@@ -445,6 +449,45 @@ async def sartname_analiz(
     res["ocr_kullanildi"] = info["ocr_kullanildi"]
     res["metin_onizleme"] = text[:1500]
     return res
+
+
+# ------------------------------------------------------------------ EKAP Piyasa İstihbaratı (İhaleGlobal Açık Veri API — CC BY 4.0)
+
+@app.get("/piyasa/ozet", tags=["piyasa-ihaleglobal"])
+def piyasa_ozet(yil: Optional[int] = Query(None, ge=2019, le=2030)):
+    """İhaleGlobal Açık Veri API üzerinden canlı EKAP tenzilat, rekabet ve doğrudan temin özeti."""
+    from ihalebot.collector.ihaleglobal_api import IhaleGlobalError, ihaleglobal_client
+    try:
+        return ihaleglobal_client.get_overview(yil=yil)
+    except IhaleGlobalError as e:
+        raise HTTPException(502, str(e)) from e
+
+
+@app.get("/piyasa/il/{il}", tags=["piyasa-ihaleglobal"])
+def piyasa_il_ozeti(il: str, yil: Optional[int] = Query(None, ge=2019, le=2030)):
+    """Seçili il için İhaleGlobal EKAP tenzilat/rekabet, sektör hacmi, yerlilik ve Top-10 kurum/yüklenici özeti."""
+    from ihalebot.collector.ihaleglobal_api import IhaleGlobalError, ihaleglobal_client
+    try:
+        return ihaleglobal_client.get_province_summary(il, yil=yil)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except IhaleGlobalError as e:
+        raise HTTPException(502, str(e)) from e
+
+
+@app.get("/piyasa/rekabet", tags=["piyasa-ihaleglobal"])
+def piyasa_rekabet(
+    boyut: str = Query("sektor", pattern="^(genel|il|sektor|usul|idare_tur)$"),
+    yil: Optional[int] = Query(None, ge=2019, le=2030),
+    limit: int = Query(50, ge=1, le=200),
+):
+    """İhaleGlobal rekabet endeksi sorgusu (gerçek EKAP tenzilat % ve tek teklif %)."""
+    from ihalebot.collector.ihaleglobal_api import ATTRIBUTION, IhaleGlobalError, ihaleglobal_client
+    try:
+        rows = ihaleglobal_client.get_competition(boyut=boyut, yil=yil, limit=limit)
+        return {"boyut": boyut, "yil": yil, "kayit_sayisi": len(rows), "kayitlar": rows, "atif": ATTRIBUTION}
+    except IhaleGlobalError as e:
+        raise HTTPException(502, str(e)) from e
 
 
 # ------------------------------------------------------------------ EKAP Fiyat / Kırım Prototipi

@@ -38,6 +38,14 @@ ILAN_AD_TYPE_IHALE = 3  # ats parametresi: 3 = İhale
 ILAN_PAGE_SIZE = 20  # API sayfa başına en fazla 20 kayıt döndürüyor
 REQUEST_DELAY_SEC = float(os.environ.get("IHALEBOT_DELAY", "0.4"))
 
+# İhaleGlobal Açık Veri API (PostgREST, CC BY 4.0 — EKAP agrega piyasa istatistikleri)
+IHALEGLOBAL_BASE_URL = os.environ.get("IHALEGLOBAL_BASE_URL", "https://ihaleglobal.com/rest/v1")
+IHALEGLOBAL_ANON_KEY = os.environ.get(
+    "IHALEGLOBAL_ANON_KEY",
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzg0MzA3MTU4LCJleHAiOjE5NDE5ODcxNTh9.CjNKulvirotDD_y2oO2QKgo0kbqYvL0jUSV1RiDMoso",
+)
+IHALEGLOBAL_API_KEY = os.environ.get("IHALEGLOBAL_API_KEY", "")  # opsiyonel .edu.tr akademik / kurumsal anahtar
+
 # Bildirimler
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")

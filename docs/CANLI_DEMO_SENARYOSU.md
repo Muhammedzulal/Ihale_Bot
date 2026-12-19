@@ -50,10 +50,10 @@ Bu doküman, sunum sırasında **Modern Web Arayüzü**, **Streamlit Analiz Pane
    - 51 alt kategoride **Macro-F1 0,757 / Doğruluk %81,9** (çoğunluk tabanı `%10,3`),
    - 100 elle etiketlenmiş ilanda gereksinim çıkarımı **v1 (0,609) → v2 (0,988)** artış grafiğini gösterin.
 
-### Adım 4 — EKAP Fiyat & Kırım Oranı Prototipi (3:30 – 4:15)
-1. **💰 Fiyat & kırım (Prototip)** sekmesini açın.
-2. `ilan.gov.tr`'de yaklaşık maliyet yayımlanmadığı kısıtını hatırlatıp EKAP sonuç CSV'siyle çalışan prototipi (Ridge CV MAE `2,20` puan, `R² = 0,836`, rekabet-kırım korelasyonu `r = 0,532`) gösterin.
-3. Alt formda `Mal Alımı`, `Bilgisayar ve Bilişim Ekipmanları`, `2.500.000 TL`, `6 teklif` girip **"Tahmin Hesapla"** deyin.
+### Adım 4 — Canlı EKAP Piyasa İstihbaratı (İhaleGlobal) & Fiyat Prototipi (3:30 – 4:15)
+1. Modern Web Arayüzünde **Piyasa İstihbaratı** (veya Streamlit **💰 Fiyat & kırım → Canlı EKAP Piyasa Verisi**) sekmesini açın.
+2. `ihaleglobal.com/veri-api` (CC BY 4.0) üzerinden canlı çekilen **2019–2026 gerçek EKAP tenzilat (%) & tek teklif (%) trendini**, sektör kırılımını ve seçili ilin (ör. `ANKARA`) Top-10 alıcı kurum / yüklenici tablosunu gösterin.
+3. Alt sekmeden tekil kırım tahmini formunda `Mal Alımı`, `Bilgisayar ve Bilişim Ekipmanları`, `2.500.000 TL`, `6 teklif` girip **"Tahmin Hesapla"** deyin.
 
 ### Adım 5 — İnteraktif Telegram Botu & Anlık Bildirim (4:15 – 5:00)
 1. Telegram'da bot sohbetinden sırayla yazın:

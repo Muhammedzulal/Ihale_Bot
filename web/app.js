@@ -223,7 +223,8 @@ class IhaleApp {
         </div>
       `;
       document.getElementById("side-go-profile").addEventListener("click", () => this.switchView("profile"));
-      document.getElementById("side-logout").addEventListener("click", () => {
+      document.getElementById("side-logout").addEventListener("click", async () => {
+        try { await this.api("/auth/cikis", { method: "POST" }); } catch (_) {}
         this.setSession("", null);
         this.toast("Çıkış yapıldı.");
         this.switchView("overview");
@@ -278,6 +279,7 @@ class IhaleApp {
       kanban: ["İhale Takip Panosu", "Teklif hazırlık sürecinizi aşamalar halinde yönetin"],
       spec: ["Şartname Analizi", "PDF, DOCX veya TXT şartnamenizi sürükleyip bırakın — anında uygunluk karnesi alın"],
       anomalies: ["Risk & Anomali İzleme", "IsolationForest + kural tabanlı olağandışı ihale sinyalleri ve geri bildirim"],
+      market: ["EKAP Piyasa İstihbaratı (İhaleGlobal)", "Canlı EKAP tenzilat (kırım) oranları, rekabet endeksi, il/sektör hacmi ve Top-10 kurum/yükleniciler (CC BY 4.0)"],
       price: ["Fiyat & Kırım Prototipi", "EKAP sonuç verileriyle beklenen kırım oranı ve sözleşme bedeli tahmini"],
       profile: ["Şirket Profili & Bildirimler", "Sahip olduğunuz belgeleri, kapasitenizi ve otomatik Telegram/e-posta kurallarınızı yönetin"],
     };
@@ -292,6 +294,7 @@ class IhaleApp {
       kanban: () => this.renderKanban(),
       spec: () => this.renderSpec(),
       anomalies: () => this.renderAnomalies(),
+      market: () => this.renderMarket(),
       price: () => this.renderPrice(),
       profile: () => this.renderProfile(),
     };
@@ -990,6 +993,153 @@ class IhaleApp {
     }
   }
 
+  /* ---------------- 7b. PİYASA İSTİHBARATI (İHALEGLOBAL EKAP) ---------------- */
+  async renderMarket(selectedYear = null) {
+    const root = document.getElementById("view-root");
+    root.innerHTML = `<div class="card">İhaleGlobal Açık Veri API'den canlı EKAP piyasa verileri çekiliyor…</div>`;
+    try {
+      const qs = selectedYear ? `?yil=${selectedYear}` : "";
+      const data = await this.api(`/piyasa/ozet${qs}`);
+      const gen = data.son_genel || {};
+      const dt = data.son_dogrudan_temin || {};
+      const iller = (data.il_rekabet || []).map((r) => r.deger).filter(Boolean).sort((a, b) => a.localeCompare(b, "tr"));
+      const defaultIl = (this.company && (this.company.iller || [])[0]) || (iller.includes("ANKARA") ? "ANKARA" : iller[0] || "ANKARA");
+
+      root.innerHTML = `
+        <section class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;margin-bottom:1rem;">
+          <div>
+            <span class="pill pill-ok">Canlı EKAP Verisi · ${this.esc(data.surum || "v1")}</span>
+            <span style="font-size:0.82rem;color:var(--muted);margin-left:0.5rem;">${this.esc(data.atif || "")}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:0.5rem;">
+            <label style="font-size:0.82rem;color:var(--muted);">Yıl:</label>
+            <select class="select" id="mk-year" style="width:auto;">
+              ${(data.yillar || []).slice().reverse().map((y) => `<option value="${y}" ${y === data.aktif_yil ? "selected" : ""}>${y}</option>`).join("")}
+            </select>
+          </div>
+        </section>
+
+        <section class="kpi-grid">
+          <div class="kpi-card"><div class="label">${data.aktif_yil} EKAP İhale Kısmı</div><div class="value">${this.fmtNum(gen.ihale_sayisi)}</div></div>
+          <div class="kpi-card"><div class="label">Gerçek Ort. Kırım (Tenzilat)</div><div class="value">%${Number(gen.tenzilat_ort ?? 0).toFixed(1)}</div></div>
+          <div class="kpi-card"><div class="label">Tek Teklif Oranı</div><div class="value">%${Number(gen.tek_teklif_pct ?? 0).toFixed(1)}</div></div>
+          <div class="kpi-card"><div class="label">${data.aktif_yil} Doğrudan Temin</div><div class="value" style="font-size:1.3rem;">${this.fmtNum(dt.islem_sayisi)} işlem</div></div>
+        </section>
+
+        <section class="grid-2" style="margin-bottom:1rem;">
+          <div class="card">
+            <h4 style="margin-bottom:0.75rem;">Yıllık Gerçek Tenzilat (%) &amp; Tek Teklif (%) Trendi</h4>
+            <div style="height:260px;"><canvas id="chart-mk-trend"></canvas></div>
+          </div>
+          <div class="card">
+            <h4 style="margin-bottom:0.75rem;">${data.aktif_yil} Sektör Bazlı Ortalama Tenzilat (%)</h4>
+            <div style="height:260px;"><canvas id="chart-mk-sector"></canvas></div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;margin-bottom:1rem;">
+            <h4>📍 İl Bazlı Gerçek EKAP Piyasa İstihbaratı</h4>
+            <div style="display:flex;gap:0.5rem;align-items:center;">
+              <select class="select" id="mk-il" style="width:auto;min-width:170px;">
+                ${iller.map((il) => `<option value="${this.esc(il)}" ${il === defaultIl ? "selected" : ""}>${this.esc(il)}</option>`).join("")}
+              </select>
+              <button class="btn btn-primary btn-sm" id="mk-il-go">Getir</button>
+            </div>
+          </div>
+          <div id="mk-il-body" style="color:var(--muted);font-size:0.86rem;">İl seçip verileri inceleyin…</div>
+        </section>
+      `;
+
+      const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+      const txtColor = isDark ? "#cbd5e1" : "#475569";
+      const gridColor = isDark ? "rgba(148,163,184,0.12)" : "rgba(15,23,42,0.08)";
+
+      const yRows = data.yillik_rekabet || [];
+      this.charts.push(new Chart(document.getElementById("chart-mk-trend"), {
+        type: "line",
+        data: {
+          labels: yRows.map((r) => r.yil),
+          datasets: [
+            { label: "Ort. Tenzilat (%)", data: yRows.map((r) => r.tenzilat_ort), borderColor: "#257de0", backgroundColor: "rgba(37,125,224,0.15)", tension: 0.3, fill: true },
+            { label: "Tek Teklif (%)", data: yRows.map((r) => r.tek_teklif_pct), borderColor: "#f47230", backgroundColor: "rgba(244,114,48,0.1)", tension: 0.3, fill: false },
+          ],
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: txtColor } } },
+          scales: { x: { ticks: { color: txtColor }, grid: { color: gridColor } }, y: { ticks: { color: txtColor }, grid: { color: gridColor } } },
+        },
+      }));
+
+      const sRows = (data.sektor_rekabet || []).slice(0, 10);
+      this.charts.push(new Chart(document.getElementById("chart-mk-sector"), {
+        type: "bar",
+        data: {
+          labels: sRows.map((r) => (r.deger || "").slice(0, 26)),
+          datasets: [{ label: "Ort. Tenzilat (%)", data: sRows.map((r) => r.tenzilat_ort), backgroundColor: "#00b894", borderRadius: 6 }],
+        },
+        options: {
+          indexAxis: "y", responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: { x: { ticks: { color: txtColor }, grid: { color: gridColor } }, y: { ticks: { color: txtColor, font: { size: 11 } }, grid: { display: false } } },
+        },
+      }));
+
+      document.getElementById("mk-year").addEventListener("change", (e) => {
+        this.charts.forEach((c) => c.destroy());
+        this.charts = [];
+        this.renderMarket(Number(e.target.value));
+      });
+
+      const loadProvince = async (il) => {
+        const box = document.getElementById("mk-il-body");
+        box.innerHTML = `<div style="color:var(--muted);">Yükleniyor (${this.esc(il)})…</div>`;
+        try {
+          const p = await this.api(`/piyasa/il/${encodeURIComponent(il)}?yil=${data.aktif_yil}`);
+          const gr = p.guncel_rekabet || {};
+          box.innerHTML = `
+            <div class="kpi-grid" style="margin-bottom:1rem;">
+              <div class="kpi-card"><div class="label">${this.esc(p.il)} İhale Sayısı (${p.aktif_yil || "-"})</div><div class="value">${this.fmtNum(gr.ihale_sayisi)}</div></div>
+              <div class="kpi-card"><div class="label">İl Ort. Tenzilat</div><div class="value">%${Number(gr.tenzilat_ort ?? 0).toFixed(1)}</div></div>
+              <div class="kpi-card"><div class="label">İl Tek Teklif Oranı</div><div class="value">%${Number(gr.tek_teklif_pct ?? 0).toFixed(1)}</div></div>
+              <div class="kpi-card"><div class="label">Yerli Firma Payı</div><div class="value">${p.ortalama_yerlilik_pct !== null ? `%${p.ortalama_yerlilik_pct}` : "-"}</div></div>
+            </div>
+            <div class="grid-2" style="margin-bottom:0;">
+              <div>
+                <h5 style="margin-bottom:0.5rem;">🏛 En Büyük Alıcı Kamu Kurumları (Top 10)</h5>
+                <div style="display:flex;flex-direction:column;gap:0.4rem;">
+                  ${(p.top_kurumlar || []).slice(0, 8).map((k) => `
+                    <div style="padding:0.5rem 0.7rem;border:1px solid var(--border);border-radius:10px;font-size:0.8rem;">
+                      <b>#${k.sira} ${this.esc(k.kurum)}</b><br/>
+                      <span style="color:var(--muted);">${this.fmtNum(k.sozlesme_sayisi)} sözleşme · ${this.fmtTL(k.bedel)}</span>
+                    </div>`).join("") || "Veri bulunamadı."}
+                </div>
+              </div>
+              <div>
+                <h5 style="margin-bottom:0.5rem;">🏗️ En Büyük Yüklenici Firmalar (Top 10)</h5>
+                <div style="display:flex;flex-direction:column;gap:0.4rem;">
+                  ${(p.top_firmalar || []).slice(0, 8).map((f) => `
+                    <div style="padding:0.5rem 0.7rem;border:1px solid var(--border);border-radius:10px;font-size:0.8rem;">
+                      <b>#${f.sira} ${this.esc(f.firma)}</b><br/>
+                      <span style="color:var(--muted);">${this.esc(f.firma_il || "-")} · ${this.fmtNum(f.sozlesme_sayisi)} sözleşme · ${this.fmtTL(f.bedel)}</span>
+                    </div>`).join("") || "Veri bulunamadı."}
+                </div>
+              </div>
+            </div>
+          `;
+        } catch (err) {
+          box.innerHTML = `<div style="color:var(--err);">İl verisi alınamadı: ${this.esc(err.message)}</div>`;
+        }
+      };
+
+      document.getElementById("mk-il-go").addEventListener("click", () => loadProvince(document.getElementById("mk-il").value));
+      loadProvince(defaultIl);
+    } catch (err) {
+      root.innerHTML = `<div class="card">İhaleGlobal piyasa verileri alınamadı: ${this.esc(err.message)}</div>`;
+    }
+  }
+
   /* ---------------- 8. ŞİRKET PROFİLİ & BİLDİRİMLER ---------------- */
   async renderProfile() {
     const root = document.getElementById("view-root");
@@ -1206,8 +1356,9 @@ class IhaleApp {
     drawer.classList.add("open");
     body.innerHTML = `<div style="color:var(--muted);">Yükleniyor…</div>`;
     try {
-      const d = await this.api(`/ihaleler/${encodeURIComponent(id)}`);
+      const d = await this.api(`/ihaleler/${encodeURIComponent(id)}?piyasa=true`);
       document.getElementById("drawer-tag").textContent = d.ihale_turu || "İhale Detayı";
+      const pr = d.piyasa_referans;
       body.innerHTML = `
         <div>
           <h3 style="font-size:1.15rem;line-height:1.35;margin-bottom:0.45rem;">${this.esc(d.baslik)}</h3>
@@ -1220,6 +1371,16 @@ class IhaleApp {
           </div>
         </div>
         ${d.uygunluk ? this.renderEligibilityBlock(d.uygunluk) : ""}
+        ${pr ? `
+          <div class="card" style="background:var(--bg-subtle);">
+            <h4 style="font-size:0.88rem;margin-bottom:0.45rem;">📊 Gerçek EKAP İl Referansı (${this.esc(pr.il)} · ${pr.yil})</h4>
+            <div style="display:flex;gap:1.1rem;flex-wrap:wrap;font-size:0.83rem;">
+              <span>Ort. Kırım: <b>%${Number(pr.tenzilat_ort ?? 0).toFixed(1)}</b></span>
+              <span>Tek Teklif: <b>%${Number(pr.tek_teklif_pct ?? 0).toFixed(1)}</b></span>
+              <span>EKAP İhale: <b>${this.fmtNum(pr.ihale_sayisi)}</b></span>
+            </div>
+            <div style="font-size:0.72rem;color:var(--muted);margin-top:0.3rem;">${this.esc(pr.kaynak || "")}</div>
+          </div>` : ""}
         <div class="card">
           <h4 style="font-size:0.9rem;margin-bottom:0.5rem;">İhale Konusu</h4>
           <p style="font-size:0.85rem;color:var(--text-secondary);">${this.esc(d.konu || "-")}</p>

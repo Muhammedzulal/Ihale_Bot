@@ -145,13 +145,13 @@ v2.0'ın en güçlü farkı bu: artık her firma kendi profilini oluşturup hang
 
 ---
 
-## 8. EKAP Fiyat & Kırım Oranı Prototipi
+## 8. Canlı EKAP Piyasa İstihbaratı (İhaleGlobal API) & Fiyat Prototipi
 
-* **Kısıt:** `ilan.gov.tr` aktif KİK ilanlarında yaklaşık maliyet ve sonuç bedeli yayımlanmıyor.
-* **Prototip Çözüm (`ihalebot/analysis/price.py`):**
-  * 120 kayıtlık EKAP sonuç şeması örnek CSV'si (`data/ornek/ekap_sonuc_ornek.csv`) + kullanıcının kendi gerçek EKAP CSV'sini yükleme desteği.
-  * Teklif sayısı ↔ kırım oranı korelasyonu (`r = 0,532`); `≥%25` aşırı düşük teklif uyarısı.
-  * **5 Katlı CV:** Taban MAE `5,28` puan → **Ridge Regresyon MAE `2,20` puan (`R² = 0,836`)**, Random Forest MAE `2,88`.
+* **Hibrit Veri Mimarisi:** `ilan.gov.tr` (bireysel aktif ilanlar) + **`ihaleglobal.com/veri-api`** (PostgREST, **CC BY 4.0**, 2019–2026 gerçek EKAP agrega istatistikleri).
+* **Canlı Gerçek EKAP Göstergeleri (`/piyasa/ozet`, `/piyasa/il/{il}`):**
+  * Yıllık 140.000–160.000+ gerçek ihaleden ortalama tenzilat (`2024: %15,0`, `2025: %17,3`, `2026: %24,7`) ve tek teklif oranları.
+  * İl×sektör harcama hacmi, yerli firma payı, doğrudan temin hacmi, Top-10 alıcı kurum/yüklenici ve ihale detayında anlık **EKAP il referans kartı**.
+* **Tekil Kırım Tahmini Prototipi (`price.py`):** Kendi EKAP CSV'sini yükleme + **5 Katlı CV Ridge MAE `2,20` puan (`R² = 0,836`)**.
 
 ![Fiyat ve kırım prototipi](../reports/fiyat_kirim_prototip.png)
 

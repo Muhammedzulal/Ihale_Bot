@@ -113,9 +113,12 @@ Sonuç: **192 ilan (%5,7)** anomali olarak işaretlendi; 17'si olası ihale böl
 
 Firma bakış açısıyla 0–100 arası açıklanabilir bir skor: kısa teklif hazırlama süresi (<10 gün +20, <15 gün +10), iş deneyimi oranı (≥%80 +25, ≥%50 +15), numune (+10), ek belge sayısı (belge başına +5, en fazla +20), mali yeterlik (+10), fiyat dışı unsur (+10), marka ifadesi (+5), anomali (+15). Dağılım: **Düşük 3.363 · Orta 609 · Yüksek 61.**
 
-### 3.6 Fiyat ve Kırım Oranı Analizi Prototipi (EKAP Sonuç Şeması)
+### 3.6 Gerçek EKAP Piyasa İstihbaratı (İhaleGlobal API) ve Fiyat/Kırım Prototipi
 
-`ilan.gov.tr` üzerindeki aktif KİK ilanlarında yaklaşık maliyet ve sonuç sözleşme bedeli yayımlanmamaktadır. Bu veri kısıtını mimari olarak çözmek amacıyla `ihalebot/analysis/price.py` modülü geliştirilmiş ve EKAP sonuç ilanı şemasına uygun 120 kayıtlık örnek prototip veri seti (`data/ornek/ekap_sonuc_ornek.csv`) ile uçtan uca doğrulanmıştır. Kullanıcı kendi gerçek EKAP sonuç CSV dosyasını yüklediğinde aynı boru hattı doğrudan çalışır.
+`ilan.gov.tr` üzerindeki aktif KİK ilanlarında yaklaşık maliyet ve sonuç sözleşme bedeli yayımlanmamaktadır. Bu kısıt iki katmanlı **hibrit mimari** ile aşılmıştır:
+
+1. **Canlı Gerçek EKAP Piyasa Verisi (`ihalebot/collector/ihaleglobal_api.py`):** **İhaleGlobal Araştırma Enstitüsü Açık Veri API** (`https://ihaleglobal.com/rest/v1/`, PostgREST, **CC BY 4.0**) sisteme 2. canlı veri kaynağı olarak bağlanmıştır. 2019–2026 dönemine ait yıllık 140.000–160.000+ gerçek EKAP ihalesinden üretilen **ortalama tenzilat (kırım) oranları** (`2024: %15,0`, `2025: %17,3`, `2026: %24,7`), **tek teklif (rekabet) oranları**, doğrudan temin hacimleri, il×sektör harcama ve yerli firma payları ile il bazlı Top-10 alıcı kurum/yüklenici verileri önbellekli (çevrimdışı disk yedeğiyle) olarak hem Modern Web UI'a (`/piyasa/*`), hem ihale detay çekmecesine (`?piyasa=true`) hem de Streamlit paneline entegre edilmiştir.
+2. **Tekil Sözleşme Bedeli Tahmini Prototipi (`ihalebot/analysis/price.py`):** Kullanıcının kendi gerçek EKAP sonuç CSV dosyasını yükleyebilmesi için 120 kayıtlık şema-uyumlu örnek veri seti (`data/ornek/ekap_sonuc_ornek.csv`) ile 5 katlı CV regresyon boru hattı doğrulanmıştır.
 
 | Model (5 Katlı CV, 120 Kayıt) | MAE (puan) | RMSE (puan) | R² |
 |---|---|---|---|

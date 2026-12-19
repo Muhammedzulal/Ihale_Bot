@@ -158,6 +158,14 @@ def cmd_bot(a):
     TelegramBotHandler().poll_forever()
 
 
+def cmd_piyasa(a):
+    from .collector.ihaleglobal_api import ihaleglobal_client
+    if a.il:
+        _print(ihaleglobal_client.get_province_summary(a.il, yil=a.yil))
+    else:
+        _print(ihaleglobal_client.get_overview(yil=a.yil))
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="ihalebot", description="İhale Bot — ilan.gov.tr ihale takip ve analiz aracı")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -192,6 +200,11 @@ def main(argv=None):
     s.add_argument("--teklif-sayisi", type=int, default=5, help="tekil tahmin için beklenen teklif sayısı")
     s.add_argument("--il", default="ANKARA", help="tekil tahmin için il")
     s.set_defaults(func=cmd_fiyat)
+
+    s = sub.add_parser("piyasa", help="İhaleGlobal Açık Veri API'den canlı EKAP tenzilat/rekabet/il özeti")
+    s.add_argument("--il", default=None, help="il bazlı tam piyasa özeti (ör. ANKARA)")
+    s.add_argument("--yil", type=int, default=None, help="yıl filtresi (ör. 2025, 2026)")
+    s.set_defaults(func=cmd_piyasa)
 
     s = sub.add_parser("notify", help="bildirim gönder veya test et")
     s.add_argument("--dry-run", action="store_true", help="göndermeden eşleşen bildirimleri önizle")

@@ -310,3 +310,91 @@ def test_auth_logout_and_rate_limit(tmp_db):
     with pytest.raises(AuthError, match="Çok fazla başarısız"):
         auth_service.login("sec@test.com", "Parola123")
 
+
+def test_ihaleglobal_client_and_piyasa_api(tmp_db, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from api.main import app
+    from ihalebot import db
+    from ihalebot.collector.ihaleglobal_api import IhaleGlobalClient
+    from ihalebot.collector.parser import parse_ad
+
+    fake_responses = {
+        "veri_surum": [{"id": 1, "surum": "v2026-W51", "guncelleme": "2026-12-14T05:44:30+00:00"}],
+        "veri_rekabet_endeksi:genel": [
+            {"boyut": "genel", "deger": "Tumu", "yil": 2025, "ihale_sayisi": 155549, "tek_teklif_pct": 25.9, "tenzilat_ort": 17.3},
+            {"boyut": "genel", "deger": "Tumu", "yil": 2026, "ihale_sayisi": 161290, "tek_teklif_pct": 15.0, "tenzilat_ort": 24.7},
+        ],
+        "veri_rekabet_endeksi:sektor": [
+            {"boyut": "sektor", "deger": "İnşaat - Altyapı - Üstyapı - Yapım", "yil": 2026, "ihale_sayisi": 18000, "tek_teklif_pct": 13.8, "tenzilat_ort": 22.1},
+        ],
+        "veri_rekabet_endeksi:il": [
+            {"boyut": "il", "deger": "ANKARA", "yil": 2026, "ihale_sayisi": 12450, "tek_teklif_pct": 21.4, "tenzilat_ort": 19.8},
+        ],
+        "veri_rekabet_endeksi:usul": [
+            {"boyut": "usul", "deger": "Açık", "yil": 2026, "ihale_sayisi": 120000, "tek_teklif_pct": 18.0, "tenzilat_ort": 24.0},
+        ],
+        "veri_dt_endeksi": [
+            {"boyut": "genel", "deger": "Tumu", "yil": 2026, "islem_sayisi": 1723246, "medyan_bedel": 39500, "toplam_bedel": 395607391780},
+        ],
+        "veri_il_sektor": [{"il": "ANKARA", "sektor": "İnşaat", "ihale_sayisi": 38681, "toplam_bedel": 4429425134026}],
+        "veri_il_yerlilik": [{"il": "ANKARA", "sektor": "Bilişim", "ihale_sayisi": 400, "toplam_bedel": 1000000, "yerli_bedel": 700000, "yerli_pct": 70.0}],
+        "veri_il_top_kurum": [{"il": "ANKARA", "kurum": "TOKİ", "sozlesme_sayisi": 4557, "bedel": 830834525354, "sira": 1}],
+        "veri_il_top_firma": [{"il": "ANKARA", "firma": "Örnek İnşaat A.Ş.", "firma_il": "ANKARA", "sozlesme_sayisi": 26, "bedel": 191359345651, "sira": 1}],
+    }
+
+    calls = {"n": 0}
+
+    class FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self._payload
+
+    def fake_get(url, headers=None, params=None, timeout=12):
+        calls["n"] += 1
+        ep = url.rsplit("/", 1)[-1]
+        if ep == "veri_rekabet_endeksi":
+            boyut = (params or {}).get("boyut", "eq.genel").replace("eq.", "")
+            return FakeResp(fake_responses[f"{ep}:{boyut}"])
+        return FakeResp(fake_responses[ep])
+
+    ig = IhaleGlobalClient(cache_file=tmp_path / "ig_cache.json", ttl_sec=600)
+    monkeypatch.setattr(ig._session, "get", fake_get)
+    monkeypatch.setattr("ihalebot.collector.ihaleglobal_api.ihaleglobal_client", ig)
+
+    ov = ig.get_overview()
+    assert ov["surum"] == "v2026-W51"
+    assert ov["aktif_yil"] == 2026
+    assert ov["son_genel"]["tenzilat_ort"] == 24.7
+    calls_after_first = calls["n"]
+    # Bellek önbelleği tekrar istek atmamalı
+    assert ig.get_overview()["aktif_yil"] == 2026
+    assert calls["n"] == calls_after_first
+
+    # API uç noktaları ve ihale detay piyasa referansı
+    rec = parse_ad(FIX[0]["ad"], FIX[0]["detail"])
+    rec["id"] = "ig_test_1"
+    rec["il"] = "ANKARA"
+    with db.connect() as conn:
+        db.upsert_ihaleler(conn, [rec])
+
+    client = TestClient(app)
+    r_ov = client.get("/piyasa/ozet")
+    assert r_ov.status_code == 200 and r_ov.json()["lisans"] == "CC BY 4.0"
+
+    r_il = client.get("/piyasa/il/ankara")
+    assert r_il.status_code == 200
+    assert r_il.json()["il"] == "ANKARA" and r_il.json()["ortalama_yerlilik_pct"] == 70.0
+    assert r_il.json()["top_kurumlar"][0]["kurum"] == "TOKİ"
+
+    r_rk = client.get("/piyasa/rekabet?boyut=sektor&yil=2026")
+    assert r_rk.status_code == 200 and r_rk.json()["kayit_sayisi"] == 1
+
+    r_det = client.get("/ihaleler/ig_test_1?piyasa=true")
+    assert r_det.status_code == 200
+    assert r_det.json()["piyasa_referans"]["tenzilat_ort"] == 19.8
+

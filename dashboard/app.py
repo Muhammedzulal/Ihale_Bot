@@ -1027,74 +1027,155 @@ with tab_sartname:
             with st.expander("Ham çıktı (JSON)"):
                 st.json(res["gereksinimler"])
 
-# ------------------------------------------------------------------ 7. FİYAT & KIRIM PROTOTİPİ (EKAP)
+# ------------------------------------------------------------------ 7. FİYAT, KIRIM & CANLI EKAP PİYASA (İHALEGLOBAL + CSV)
 with tab_fiyat:
     from ihalebot.analysis.price import DEFAULT_RESULTS_CSV, PriceModel, evaluate_price_models, load_results_csv, summarize_results
+    from ihalebot.collector.ihaleglobal_api import ihaleglobal_client
 
-    st.markdown(
-        "EKAP sonuç ilanları (yaklaşık maliyet, sözleşme bedeli, teklif sayısı) üzerinden "
-        "**kırım oranı (%)**, **rekabet yoğunluğu** ve **sözleşme bedeli tahmini** prototipi."
-    )
-    up_csv = st.file_uploader("Kendi EKAP sonuç CSV dosyanızı yükleyin (isteğe bağlı)", type=["csv"], key="ekap_csv")
-    df_fiyat = None
-    try:
-        df_fiyat = load_results_csv(up_csv.read() if up_csv else DEFAULT_RESULTS_CSV)
-    except Exception as e:  # noqa: BLE001
-        st.error(f"Fiyat verisi yüklenemedi: {e}")
+    sub_ig, sub_csv = st.tabs([
+        "🌐 Canlı EKAP Piyasa Verisi (İhaleGlobal — CC BY 4.0)",
+        "🎯 Kırım Tahmin Prototipi (CSV)",
+    ])
 
-    if df_fiyat is not None and not df_fiyat.empty:
-        ozet = summarize_results(df_fiyat)
-        ev_fiyat = evaluate_price_models(df_fiyat)
-        k1, k2, k3, k4 = st.columns(4)
-        k1.metric("Sonuç kaydı", ozet["kayit_sayisi"])
-        k2.metric("Ortalama kırım", f"%{ozet['ortalama_kirim_orani']:.1f}")
-        k3.metric("Ort. teklif sayısı", f"{ozet['ortalama_teklif_sayisi']:.1f}")
-        k4.metric("Toplam kamu tasarrufu", fmt_tl(ozet["toplam_tasarruf"]))
-
-        g1, g2 = st.columns(2)
-        fig_k = px.box(
-            df_fiyat, x="ihale_turu", y="kirim_orani", color="ihale_turu",
-            color_discrete_map=TUR_RENK, title="İhale türüne göre kırım oranı (%) dağılımı",
-            labels={"ihale_turu": "İhale türü", "kirim_orani": "Kırım oranı (%)"},
+    with sub_ig:
+        st.caption(
+            "Türkiye kamu alımlarının gerçek EKAP agrega göstergeleri (tenzilat/kırım oranı, tek teklif oranı, "
+            "doğrudan temin, il×sektör harcama ve Top-10 kurum/yüklenici). Kaynak: İhaleGlobal Açık Veri API (CC BY 4.0)."
         )
-        fig_k.update_layout(showlegend=False)
-        g1.plotly_chart(fig_style(fig_k, 360), width="stretch")
+        try:
+            ig_ov = ihaleglobal_client.get_overview()
+            sec_yil = st.selectbox("Yıl seçin", options=list(reversed(ig_ov["yillar"])), index=0, key="ig_yil")
+            if sec_yil != ig_ov["aktif_yil"]:
+                ig_ov = ihaleglobal_client.get_overview(yil=sec_yil)
+            sg = ig_ov.get("son_genel") or {}
+            sdt = ig_ov.get("son_dogrudan_temin") or {}
 
-        corr = ozet.get("teklif_kirim_korelasyon")
-        corr_txt = f" (r = {corr:.2f})" if corr is not None else ""
-        fig_sc = px.scatter(
-            df_fiyat, x="teklif_sayisi", y="kirim_orani", color="ihale_turu",
-            color_discrete_map=TUR_RENK,
-            hover_data=[c for c in ("kurum", "alt_kategori", "il") if c in df_fiyat.columns],
-            title=f"Rekabet (teklif sayısı) vs kırım oranı{corr_txt}",
-            labels={"teklif_sayisi": "Teklif sayısı", "kirim_orani": "Kırım oranı (%)"},
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric(f"{sec_yil} EKAP İhale Kısmı", f"{int(sg.get('ihale_sayisi') or 0):,}".replace(",", "."),
+                      f"sürüm {ig_ov.get('surum') or '-'}", delta_color="off")
+            m2.metric("Gerçek Ort. Kırım (Tenzilat)", f"%{float(sg.get('tenzilat_ort') or 0):.1f}")
+            m3.metric("Tek Teklif Oranı", f"%{float(sg.get('tek_teklif_pct') or 0):.1f}")
+            m4.metric(f"{sec_yil} Doğrudan Temin", f"{int(sdt.get('islem_sayisi') or 0):,}".replace(",", "."),
+                      f"medyan {fmt_tl(sdt.get('medyan_bedel') or 0)}", delta_color="off")
+
+            ig_c1, ig_c2 = st.columns(2)
+            df_yr = pd.DataFrame(ig_ov.get("yillik_rekabet") or [])
+            if not df_yr.empty:
+                df_melt = df_yr.melt(
+                    id_vars=["yil"], value_vars=["tenzilat_ort", "tek_teklif_pct"],
+                    var_name="gosterge", value_name="yuzde",
+                )
+                df_melt["gosterge"] = df_melt["gosterge"].map({"tenzilat_ort": "Ort. Tenzilat (%)", "tek_teklif_pct": "Tek Teklif (%)"})
+                fig_yr = px.line(
+                    df_melt, x="yil", y="yuzde", color="gosterge", markers=True,
+                    color_discrete_sequence=[SERIES[0], SERIES[1]],
+                    title="Yıllık Gerçek EKAP Tenzilat ve Tek Teklif Trendi (2019–2026)",
+                    labels={"yil": "Yıl", "yuzde": "Oran (%)", "gosterge": ""},
+                )
+                ig_c1.plotly_chart(fig_style(fig_yr, 360), width="stretch")
+
+            df_sk = pd.DataFrame(ig_ov.get("sektor_rekabet") or []).head(12)
+            if not df_sk.empty:
+                df_sk = df_sk.sort_values("tenzilat_ort")
+                fig_sk = px.bar(
+                    df_sk, x="tenzilat_ort", y="deger", orientation="h", text="tenzilat_ort",
+                    color_discrete_sequence=[SERIES[2]],
+                    title=f"{sec_yil} Sektör Bazlı Gerçek Ortalama Tenzilat (%)",
+                    labels={"tenzilat_ort": "Ort. Tenzilat (%)", "deger": ""},
+                )
+                fig_sk.update_traces(texttemplate="%%%{text:.1f}", textposition="outside")
+                ig_c2.plotly_chart(fig_style(fig_sk, 360), width="stretch")
+
+            st.divider()
+            il_secenek = sorted({r.get("deger") for r in (ig_ov.get("il_rekabet") or []) if r.get("deger")})
+            if il_secenek:
+                def_idx = il_secenek.index("ANKARA") if "ANKARA" in il_secenek else 0
+                sec_il = st.selectbox("📍 İl Bazlı Detaylı EKAP Piyasa İstihbaratı", il_secenek, index=def_idx, key="ig_il")
+                p_sum = ihaleglobal_client.get_province_summary(sec_il, yil=sec_yil)
+                p_gr = p_sum.get("guncel_rekabet") or {}
+                p1, p2, p3, p4 = st.columns(4)
+                p1.metric(f"{sec_il} İhale ({sec_yil})", f"{int(p_gr.get('ihale_sayisi') or 0):,}".replace(",", "."))
+                p2.metric("İl Ort. Tenzilat", f"%{float(p_gr.get('tenzilat_ort') or 0):.1f}")
+                p3.metric("İl Tek Teklif Oranı", f"%{float(p_gr.get('tek_teklif_pct') or 0):.1f}")
+                p4.metric("Yerli Firma Payı", f"%{p_sum['ortalama_yerlilik_pct']}" if p_sum.get("ortalama_yerlilik_pct") is not None else "-")
+
+                t1, t2 = st.columns(2)
+                if p_sum.get("top_kurumlar"):
+                    t1.markdown("**🏛 En Büyük 10 Alıcı Kurum**")
+                    t1.dataframe(pd.DataFrame(p_sum["top_kurumlar"])[["sira", "kurum", "sozlesme_sayisi", "bedel"]],
+                                 hide_index=True, width="stretch")
+                if p_sum.get("top_firmalar"):
+                    t2.markdown("**🏗️ En Büyük 10 Yüklenici Firma**")
+                    t2.dataframe(pd.DataFrame(p_sum["top_firmalar"])[["sira", "firma", "firma_il", "sozlesme_sayisi", "bedel"]],
+                                 hide_index=True, width="stretch")
+        except Exception as e:  # noqa: BLE001
+            st.warning(f"İhaleGlobal canlı verisi şu an alınamadı (çevrimdışı olabilirsiniz): {e}")
+
+    with sub_csv:
+        st.markdown(
+            "EKAP sonuç ilanları (yaklaşık maliyet, sözleşme bedeli, teklif sayısı) üzerinden "
+            "**kırım oranı (%)**, **rekabet yoğunluğu** ve **sözleşme bedeli tahmini** prototipi."
         )
-        g2.plotly_chart(fig_style(fig_sc, 360), width="stretch")
+        up_csv = st.file_uploader("Kendi EKAP sonuç CSV dosyanızı yükleyin (isteğe bağlı)", type=["csv"], key="ekap_csv")
+        df_fiyat = None
+        try:
+            df_fiyat = load_results_csv(up_csv.read() if up_csv else DEFAULT_RESULTS_CSV)
+        except Exception as e:  # noqa: BLE001
+            st.error(f"Fiyat verisi yüklenemedi: {e}")
 
-        st.divider()
-        st.subheader("🎯 İnteraktif Kırım Oranı & Sözleşme Bedeli Tahmini")
-        with st.form("fiyat_tahmin_form"):
-            p1, p2, p3, p4, p5 = st.columns(5)
-            f_tur = p1.selectbox("İhale türü", sorted(df_fiyat["ihale_turu"].unique()))
-            f_kat = p2.selectbox("Alt kategori", sorted(df_fiyat["alt_kategori"].unique()))
-            f_il = p3.selectbox("İl", sorted(df_fiyat["il"].unique()))
-            f_ym = p4.number_input("Yaklaşık maliyet (TL)", min_value=50_000.0, value=2_500_000.0, step=100_000.0)
-            f_teklif = p5.slider("Beklenen teklif sayısı", min_value=1, max_value=20, value=6)
-            submit_pred = st.form_submit_button("Tahmin Hesapla", type="primary")
+        if df_fiyat is not None and not df_fiyat.empty:
+            ozet = summarize_results(df_fiyat)
+            ev_fiyat = evaluate_price_models(df_fiyat)
+            k1, k2, k3, k4 = st.columns(4)
+            k1.metric("Sonuç kaydı", ozet["kayit_sayisi"])
+            k2.metric("Ortalama kırım", f"%{ozet['ortalama_kirim_orani']:.1f}")
+            k3.metric("Ort. teklif sayısı", f"{ozet['ortalama_teklif_sayisi']:.1f}")
+            k4.metric("Toplam kamu tasarrufu", fmt_tl(ozet["toplam_tasarruf"]))
 
-        if submit_pred:
-            model_f = PriceModel().fit(df_fiyat)
-            pred = model_f.predict(f_tur, f_ym, f_kat, f_teklif, f_il)
-            r1, r2, r3, r4 = st.columns(4)
-            r1.metric("Tahmini kırım oranı", f"%{pred['tahmini_kirim_orani']:.2f}",
-                      f"aralık %{pred['guven_araligi_kirim'][0]:.1f}–%{pred['guven_araligi_kirim'][1]:.1f}",
-                      delta_color="off")
-            r2.metric("Tahmini sözleşme bedeli", fmt_tl(pred["tahmini_sozlesme_bedeli"]))
-            r3.metric("Beklenen kamu tasarrufu", fmt_tl(pred["tahmini_tasarruf"]))
-            r4.metric("Benzer sonuç ort.", f"%{pred['benzer_ortalama_kirim']:.1f}" if pred["benzer_ortalama_kirim"] is not None else "-",
-                      f"{pred['benzer_sonuc_sayisi']} kayıt", delta_color="off")
-            if pred["asiri_dusuk_risk"]:
-                st.warning("Tahmini kırım oranı %25 eşiğini aşıyor — 4734 m.38 aşırı düşük teklif sorgulaması ihtimali yüksek.")
+            g1, g2 = st.columns(2)
+            fig_k = px.box(
+                df_fiyat, x="ihale_turu", y="kirim_orani", color="ihale_turu",
+                color_discrete_map=TUR_RENK, title="İhale türüne göre kırım oranı (%) dağılımı",
+                labels={"ihale_turu": "İhale türü", "kirim_orani": "Kırım oranı (%)"},
+            )
+            fig_k.update_layout(showlegend=False)
+            g1.plotly_chart(fig_style(fig_k, 360), width="stretch")
+
+            corr = ozet.get("teklif_kirim_korelasyon")
+            corr_txt = f" (r = {corr:.2f})" if corr is not None else ""
+            fig_sc = px.scatter(
+                df_fiyat, x="teklif_sayisi", y="kirim_orani", color="ihale_turu",
+                color_discrete_map=TUR_RENK,
+                hover_data=[c for c in ("kurum", "alt_kategori", "il") if c in df_fiyat.columns],
+                title=f"Rekabet (teklif sayısı) vs kırım oranı{corr_txt}",
+                labels={"teklif_sayisi": "Teklif sayısı", "kirim_orani": "Kırım oranı (%)"},
+            )
+            g2.plotly_chart(fig_style(fig_sc, 360), width="stretch")
+
+            st.divider()
+            st.subheader("🎯 İnteraktif Kırım Oranı & Sözleşme Bedeli Tahmini")
+            with st.form("fiyat_tahmin_form"):
+                p1, p2, p3, p4, p5 = st.columns(5)
+                f_tur = p1.selectbox("İhale türü", sorted(df_fiyat["ihale_turu"].unique()))
+                f_kat = p2.selectbox("Alt kategori", sorted(df_fiyat["alt_kategori"].unique()))
+                f_il = p3.selectbox("İl", sorted(df_fiyat["il"].unique()))
+                f_ym = p4.number_input("Yaklaşık maliyet (TL)", min_value=50_000.0, value=2_500_000.0, step=100_000.0)
+                f_teklif = p5.slider("Beklenen teklif sayısı", min_value=1, max_value=20, value=6)
+                submit_pred = st.form_submit_button("Tahmin Hesapla", type="primary")
+
+            if submit_pred:
+                model_f = PriceModel().fit(df_fiyat)
+                pred = model_f.predict(f_tur, f_ym, f_kat, f_teklif, f_il)
+                r1, r2, r3, r4 = st.columns(4)
+                r1.metric("Tahmini kırım oranı", f"%{pred['tahmini_kirim_orani']:.2f}",
+                          f"aralık %{pred['guven_araligi_kirim'][0]:.1f}–%{pred['guven_araligi_kirim'][1]:.1f}",
+                          delta_color="off")
+                r2.metric("Tahmini sözleşme bedeli", fmt_tl(pred["tahmini_sozlesme_bedeli"]))
+                r3.metric("Beklenen kamu tasarrufu", fmt_tl(pred["tahmini_tasarruf"]))
+                r4.metric("Benzer sonuç ort.", f"%{pred['benzer_ortalama_kirim']:.1f}" if pred["benzer_ortalama_kirim"] is not None else "-",
+                          f"{pred['benzer_sonuc_sayisi']} kayıt", delta_color="off")
+                if pred["asiri_dusuk_risk"]:
+                    st.warning("Tahmini kırım oranı %25 eşiğini aşıyor — 4734 m.38 aşırı düşük teklif sorgulaması ihtimali yüksek.")
 
 # ------------------------------------------------------------------ 8. BİLDİRİMLER & KURAL YÖNETİMİ
 with tab_bildirim:

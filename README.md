@@ -1,14 +1,14 @@
 # İhale Bot
 
-Kamu ihale ilanlarını (**ilan.gov.tr**) otomatik toplayan, NLP/ML ile analiz eden, kayıtlı şirketlerin profiline göre **otomatik ihale uygunluk skoru** üreten, REST API ve web paneli üzerinden sunan, Telegram / e-posta bildirimi gönderen uçtan uca platform.
+Kamu ihale ilanlarını (**ilan.gov.tr**) otomatik toplayan, **İhaleGlobal Açık Veri API (CC BY 4.0)** üzerinden gerçek EKAP tenzilat/rekabet piyasa istatistikleriyle zenginleştiren, NLP/ML ile analiz eden, kayıtlı şirketlerin profiline göre **otomatik ihale uygunluk skoru** üreten, REST API, Modern Web Arayüzü ve Streamlit paneli üzerinden sunan, interaktif Telegram botu ve e-posta bildirimi sağlayan uçtan uca platform.
 
 ```
-ilan.gov.tr API ──► collector ──► SQLite (WAL) ──► analysis (NLP/ML) ──► FastAPI ──► dış sistemler
-   (requests /       (ayrıştırma,                    ├ gereksinim çıkarımı   Streamlit ──► şirket portalı
-    Playwright)       PDF/DOCX + OCR)                ├ kategori sınıflandırma Telegram / e-posta
-                                                     ├ benzer ihale & anomali
-       APScheduler (periyodik)                       ├ şirket uygunluk motoru
-                                                     └ fiyat/kırım prototipi (EKAP)
+ilan.gov.tr API ──────► collector ──► SQLite (WAL) ──► analysis (NLP/ML) ──► FastAPI + Web UI
+İhaleGlobal API ──────► (EKAP CC BY 4.0: tenzilat,     ├ gereksinim çıkarımı   Streamlit ──► analiz paneli
+(ihaleglobal.com)        rekabet, il/sektör, Top-10)   ├ kategori sınıflandırma Telegram bot / e-posta
+                                                       ├ benzer ihale & anomali
+       APScheduler (periyodik)                         ├ şirket uygunluk motoru
+                                                       └ fiyat/kırım analizi
 ```
 
 ## Canlıya Alma (Docker Compose)
