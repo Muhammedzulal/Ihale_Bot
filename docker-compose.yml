@@ -4,7 +4,8 @@ services:
     container_name: ihalebot-api
     restart: unless-stopped
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       - IHALEBOT_DB=/app/data/ihaleler.db
     ports:
@@ -13,7 +14,8 @@ services:
       - ihale_data:/app/data
       - ihale_models:/app/models
       - ./config:/app/config
-    command: ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+    # Tek worker: SQLite WAL + süreç-içi görev kilidi (_JOB_LOCK) ve önbellek tutarlılığı için
+    command: ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/saglik"]
       interval: 30s
@@ -28,7 +30,8 @@ services:
       api:
         condition: service_healthy
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       - IHALEBOT_DB=/app/data/ihaleler.db
       - IHALEBOT_API_URL=http://api:8000
@@ -53,7 +56,8 @@ services:
     container_name: ihalebot-scheduler
     restart: unless-stopped
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       - IHALEBOT_DB=/app/data/ihaleler.db
     volumes:
@@ -67,7 +71,8 @@ services:
     container_name: ihalebot-telegram-bot
     restart: unless-stopped
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       - IHALEBOT_DB=/app/data/ihaleler.db
     volumes:

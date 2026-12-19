@@ -1,66 +1,71 @@
-# İhale Bot — Canlı Sunum Demo Senaryosu (5 Dakika)
+# İhale Bot v2.0 — Canlı Sunum Demo Senaryosu (5 Dakika)
 
-Bu doküman, sunum sırasında tüm sistemin uçtan uca sorunsuz sergilenmesi için adım adım zamanlı demo akışını ve acil durum (internet/Telegram kesintisi) B planını içerir.
+Bu doküman, sunum sırasında **Modern Web Arayüzü**, **Streamlit Analiz Paneli**, **Şartname OCR**, **EKAP Fiyat/Kırım Prototipi** ve **İnteraktif Telegram Botu**'nu uçtan uca sorunsuz sergilemek için adım adım zamanlı demo akışını ve acil durum (B planı) rehberini içerir.
 
 ---
 
 ## Sunum Öncesi 2 Dakikalık Hazırlık Kontrol Listesi
 
-1. Sanal ortamı etkinleştirip veri tabanının hazır olduğundan emin olun:
-   ```powershell
-   .\.venv\Scripts\activate
-   python -m ihalebot stats
+1. Veri tabanının ve kategori modelinin hazır olduğundan emin olun:
+   ```cmd
+   cd /d d:\ihale
+   .\.venv\Scripts\python.exe -m ihalebot stats
    ```
-   *(Veri tabanı boşsa paneldeki **"📦 Hazır Veri Setini Yükle & Analiz Et"** butonuna veya `python -m ihalebot import data/ornek/ihaleler_2026-12-04.json.gz && python -m ihalebot analyze` komutuna tıklayın.)*
-2. Paneli ve isteğe bağlı Swagger API'yi ayrı terminallerde başlatın:
-   ```powershell
-   streamlit run dashboard/app.py
-   # (Opsiyonel 2. terminal)
-   uvicorn api.main:app --reload
+   *(4.033 ilanlık tam set için: `.\.venv\Scripts\python.exe -m ihalebot import data\ornek\ihaleler_2026-12-04.json.gz` ve `.\.venv\Scripts\python.exe -m ihalebot analyze`.)*
+2. İki terminal penceresi açıp uygulamaları başlatın:
+   ```cmd
+   :: Terminal 1 — Modern Web Arayüzü + FastAPI (http://127.0.0.1:8000)
+   cd /d d:\ihale
+   .\.venv\Scripts\uvicorn.exe api.main:app --reload
+
+   :: Terminal 2 — Streamlit Ar-Ge & Analiz Paneli (http://localhost:8501)
+   cd /d d:\ihale
+   .\.venv\Scripts\streamlit.exe run dashboard\app.py
    ```
-3. Telegram canlı demosu için `.env` içinde `TELEGRAM_BOT_TOKEN` ve `TELEGRAM_CHAT_ID` tanımlı olsun ve telefonunuzda / masaüstü Telegram uygulamanızda bot sohbeti açık dursun.
-4. `data/ornek/ornek_sartname_demo.txt` dosyasının (veya bir PDF şartnamenin) hazır olduğunu doğrulayın.
+   *(Opsiyonel Terminal 3 — Telegram Botu için `.env` doluysa: `.\.venv\Scripts\python.exe -m ihalebot bot`)*
+3. Tarayıcıda iki sekme açık dursun: `http://127.0.0.1:8000` ve `http://localhost:8501`.
 
 ---
 
 ## 5 Dakikalık Adım Adım Canlı Demo Akışı
 
-### Adım 1 — Genel Bakış ve Canlı Veri Güncelleme (0:00 – 1:00)
-1. **📊 Genel bakış** sekmesini gösterin: 4.033+ ihale, 2.009 kurum, 81 il, günlük ilan trendi ve sektör dağılımı.
-2. Sol kenar çubuğunda **⚙️ Canlı Veri Güncelleme** bölümünde sayfa sayısını `3` seçip **"🔄 Yeni İhaleleri Çek & Analiz Et"** butonuna tıklayın.
-   - *Anlatılacak nokta:* Sistem `ilan.gov.tr` JSON API'sinden yalnızca son çekimden sonra yayımlanan yeni ilanları artımlı (incremental) olarak çeker, mevcut kayıtlara ulaştığında otomatik durur ve analizi yeniler.
+### Adım 1 — Modern Web Arayüzü & Şirket Portalı (0:00 – 1:30)
+1. `http://127.0.0.1:8000` adresini açın; sağ üstten **Gündüz / Gece Modu** geçişini gösterin.
+2. **Kayıt Ol / Giriş Yap** ile örnek bir şirket profili oluşturun (ör. *Anadolu Bilişim A.Ş.*, iller: `ANKARA, İSTANBUL`, anahtar kelimeler: `yazılım, sunucu, bilgisayar`, belgeler: `ISO 9001, ISO 27001`, iş deneyimi kapasitesi: `%50`).
+3. **Şirketime Uygun** ekranını açın:
+   - Her ihale için 0–100 **Uygunluk Skoru**, **Uygun / Koşullu Uygun / Uygun Değil** etiketi ve **Eksik Belge** listesini gösterin.
+4. Bir ilana tıklayıp kayar **Detay Çekmecesi**ni açın → yeterlik gereksinimleri, zorluk skoru ve benzer ihaleleri inceleyip **"Takibe Al (Hazırlanıyor)"** deyin → **Kanban Takip Panosu**nda kartın geldiğini gösterin.
 
-### Adım 2 — Filtreleme, Risk & Anomali İnceleme (1:00 – 2:00)
-1. Kenar çubuğundan **İhale türü: Mal Alımı** ve **Sadece tarihi geçmemiş ihaleler** filtresini uygulayın.
-2. **📋 İhaleler** sekmesinde bir satıra tıklayıp detay kartını açın:
-   - Otomatik çıkarılan yeterlik şartları (iş deneyimi oranı, istenen belgeler, yerli istekli, numune),
-   - 0–100 arası açıklanabilir **katılım zorluğu skoru** ve gerekçeleri,
-   - TF-IDF kosinüs benzerliğiyle eşleşen **benzer ihaleler**.
-3. **⚠️ Risk & anomali** sekmesine geçip anomali işaretli bir ilanın Türkçe gerekçesini gösterin (`IsolationForest` + olası ihale bölme / marka ifadesi kuralları).
+### Adım 2 — Şartname Yükleme + Kişisel Uygunluk + OCR (1:30 – 2:30)
+1. Web arayüzünde (veya Streamlit **📄 Şartname analizi** sekmesinde) hazır `data/ornek/ornek_sartname_demo.txt` dosyasını yükleyin (Streamlit'te tek tıkla **"📎 Canlı Demo İçin Örnek Şartnameyi Doldur"** butonu da var).
+2. **"Analiz et"** deyin:
+   - İş deneyimi `%40`, ISO 9001/27001, TSE, numune, mali yeterlik, fiyat dışı unsur, kısmi teklif çıkarımını,
+   - Tahmini kategori + güven skorunu ve benzer geçmiş ihaleleri,
+   - Girişli şirket için anlık **Uygunluk Skoru + Eksik Belgeler** sonucunu,
+   - Taranmış görüntü PDF'ler için **Tesseract OCR** seçeneğini vurgulayın.
 
-### Adım 3 — Şartname Yükleme ve Opsiyonel OCR (2:00 – 3:00)
-1. **📄 Şartname analizi** sekmesine geçin.
-2. **"📎 Canlı Demo İçin Örnek Şartnameyi Doldur"** butonuna basın (veya bir PDF şartname yükleyin) ve **"Analiz et"** deyin.
-   - *Anlatılacak nokta:* Sistem birkaç milisaniyede iş deneyimi oranını (`%40`), ISO 9001 / ISO 27001 / TSE / numune / mali yeterlik / fiyat dışı unsur / kısmi teklif şartlarını çıkarır, kategoriyi tahmin eder ve veri tabanındaki en benzer geçmiş ihaleleri listeler.
-   - Taranmış (görüntü) PDF'ler için **opsiyonel Tesseract OCR** desteğinin durum göstergesini ve onay kutusunu vurgulayın.
-
-### Adım 4 — Model Performansı ve EKAP Fiyat / Kırım Prototipi (3:00 – 4:00)
-1. **🧪 Model performansı** sekmesinde:
-   - 51 alt kategoride **Macro-F1 0,757 / Doğruluk %81,9** (taban `%10,3`),
+### Adım 3 — Ar-Ge Performansı & Canlı Veri Güncelleme (2:30 – 3:30)
+1. `http://localhost:8501` (Streamlit) üzerinde sol menüden **"🔄 Yeni İhaleleri Çek & Analiz Et"** butonunu gösterin (artımlı çekim bilinen ilanlara gelince otomatik durur).
+2. **🧪 Model performansı** sekmesinde:
+   - 51 alt kategoride **Macro-F1 0,757 / Doğruluk %81,9** (çoğunluk tabanı `%10,3`),
    - 100 elle etiketlenmiş ilanda gereksinim çıkarımı **v1 (0,609) → v2 (0,988)** artış grafiğini gösterin.
-2. **💰 Fiyat & kırım (Prototip)** sekmesine geçin:
-   - `ilan.gov.tr`'de yaklaşık maliyet yayımlanmadığı kısıtını dürüstçe hatırlatıp EKAP sonuç CSV'siyle çalışan prototipi gösterin.
-   - Alt kısımdaki **İnteraktif Kırım Oranı & Sözleşme Bedeli Tahmini** formunda `Mal Alımı`, `Bilgisayar ve Bilişim Ekipmanları`, `2.500.000 TL`, `6 teklif` girip **"Tahmin Hesapla"** butonuna basın; beklenen kırım oranı ve sözleşme bedelini gösterin.
 
-### Adım 5 — Telegram Anlık Bildirim Testi (4:00 – 5:00)
-1. **🔔 Bildirimler** sekmesine geçin.
-2. Tanımlı kuralları ve eşleşen aktif ilan önizlemelerini gösterin.
-3. **"📨 Telegram Test Bildirimi Gönder"** butonuna tıklayın ve birkaç saniye içinde Telegram sohbetine düşen biçimli ihale kartını (başlık, kurum, İKN, zorluk skoru, gereksinimler, ilan linki) jüriye gösterin.
+### Adım 4 — EKAP Fiyat & Kırım Oranı Prototipi (3:30 – 4:15)
+1. **💰 Fiyat & kırım (Prototip)** sekmesini açın.
+2. `ilan.gov.tr`'de yaklaşık maliyet yayımlanmadığı kısıtını hatırlatıp EKAP sonuç CSV'siyle çalışan prototipi (Ridge CV MAE `2,20` puan, `R² = 0,836`, rekabet-kırım korelasyonu `r = 0,532`) gösterin.
+3. Alt formda `Mal Alımı`, `Bilgisayar ve Bilişim Ekipmanları`, `2.500.000 TL`, `6 teklif` girip **"Tahmin Hesapla"** deyin.
+
+### Adım 5 — İnteraktif Telegram Botu & Anlık Bildirim (4:15 – 5:00)
+1. Telegram'da bot sohbetinden sırayla yazın:
+   - `/istatistik` → veri tabanı özeti
+   - `/ara yazılım` → en güncel aktif yazılım ihaleleri
+   - `/uygun` (profilde `chat_id` kayıtlıysa e-postasız çalışır!) → şirkete en uygun 5 ihale + eksik belgeler
+2. Paneldeki **🔔 Bildirimler** sekmesinden **"📨 Telegram Test Bildirimi Gönder"** ile anlık ihale kartını gönderin.
 
 ---
 
 ## Acil Durum (B Planı)
 
-- **İnternet kesilirse:** Canlı çekim (Adım 1) yerine hazır `data/ornek/ihaleler_2026-12-04.json.gz` veri tabanı tamamen yerel (SQLite) çalıştığından Adım 2, 3, 4 çevrimdışı %100 çalışmaya devam eder.
-- **Telegram token henüz girilmemişse:** Adım 5'te **"Kurallarla eşleşen aktif ihaleler (önizleme)"** kartlarını açıp Telegram'a gönderilecek gerçek mesaj içeriğini doğrudan panelden (veya `python -m ihalebot notify --dry-run` ile) gösterin.
-- **Swagger API göstermek isterseniz:** Tarayıcıda `http://127.0.0.1:8000/docs` adresini açıp `/ihaleler`, `/sartname/analiz`, `/fiyat/tahmin` ve `/bildirimler/test` uç noktalarını gösterin.
+- **İnternet kesilirse:** Hazır 4.033 ilanlık yerel SQLite veri tabanı ile Adım 1, 2, 3 ve 4 tamamen çevrimdışı %100 çalışır (sadece canlı çekim ve Telegram atlanır).
+- **Telegram token girilmemişse:** Paneldeki **"Kurallarla eşleşen aktif ihaleler (önizleme)"** kartlarını açın veya `python -m ihalebot notify --dry-run` çıktısını gösterin.
+- **Swagger API göstermek için:** `http://127.0.0.1:8000/docs` adresinde 25+ uç noktayı (Kimlik, Şirket, İhaleler, Şartname/OCR, Fiyat Prototipi, Bildirimler) gösterebilirsiniz.

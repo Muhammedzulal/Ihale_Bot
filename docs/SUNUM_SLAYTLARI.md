@@ -2,19 +2,19 @@
 marp: true
 theme: default
 paginate: true
-title: İhale Bot — Dijital Dönüşüm Proje Sunumu
+title: İhale Bot v2.0 — Dijital Dönüşüm Proje Sunumu
 ---
 
-# İhale Bot
-### Kamu İhale İlanlarının Otomatik Toplanması, NLP/ML Analizi ve Karar Destek Sistemi
+# İhale Bot v2.0
+### Kamu İhale İlanlarının Otomatik Toplanması, NLP/ML Analizi ve Şirket İhale Uygunluk Platformu
 
 **Ders:** Dijital Dönüşüm  
-**Ekip (3 Kişi):** Veri Toplama & Pipeline · Ar-Ge & Yapay Zekâ · Backend, Panel & Bildirimler  
-**Veri Kaynağı:** `ilan.gov.tr` (4.033 aktif ilan, 81 il, 2.009 kamu idaresi)
+**Ekip (3 Kişi):** Veri Toplama & Pipeline · Ar-Ge & Yapay Zekâ · Backend, Web/Panel & Otomasyon  
+**Veri Kaynağı:** `ilan.gov.tr` (4.033 aktif ilan · 81 il · 2.009 kamu idaresi)
 
 <!--
 Konuşmacı Notu (Açılış — ~30 sn):
-Projemiz, kamu ihale sürecini firmalar için baştan sona dijitalleştiren uçtan uca bir veri toplama, yapay zekâ destekli analiz ve anlık bildirim sistemidir.
+İhale Bot v2.0, kamu ihale takibini, şartname analizini ve şirket uygunluk değerlendirmesini tek platformda birleştiren uçtan uca bir dijital dönüşüm sistemidir.
 -->
 
 ---
@@ -22,190 +22,207 @@ Projemiz, kamu ihale sürecini firmalar için baştan sona dijitalleştiren uçt
 ## 1. Problem ve Motivasyon
 
 * Kamu idareleri iş günü başına ortalama **~200 yeni ihale ilanı** yayımlıyor.
-* Firmaların günlük karşılaştığı darboğazlar:
+* Firmaların günlük yaşadığı temel sorunlar:
   * İlgili sektör ve ildeki ilanları manuel tarama yükü
-  * Uzun KİK/DİK metinlerinden iş deneyimi, sertifika, numune ve süre şartlarını tek tek okuma
-  * Riskli veya olağandışı şartlar içeren ilanları geç fark etme
-  * Yeni açılan fırsatları kaçırma
-* **Hedef:** Toplama → Yapılandırma → NLP/ML Analiz → Görselleştirme → Anlık Bildirim döngüsünü tamamen otomatikleştirmek.
+  * Uzun KİK/DİK metinlerinden iş deneyimi, sertifika (ISO/TSE/CE), numune ve süre şartlarını tek tek ayıklama
+  * Kendi belgeleriyle hangi ihaleye **katılabileceğini** geç fark etme
+  * Teklif süreçlerini dağınık Excel/e-posta ile takip etme
+* **Çözüm:** Otomatik toplama → NLP/ML analiz → **Şirket Uygunluk Motoru** → Kanban CRM → **İnteraktif Telegram Botu**.
 
 <!--
 Konuşmacı Notu (Kişi 1 — ~45 sn):
-KOBİ'lerin ve tedarikçilerin her gün saatler harcadığı manuel ihale takibini ve şartname ön incelemesini saniyelere indirmeyi hedefledik.
+KOBİ'lerin her gün saatler harcadığı manuel ihale taramasını saniyelere indirip her şirkete özel "katılabilir misin, hangi belgen eksik?" yanıtı üretiyoruz.
 -->
 
 ---
 
-## 2. Uçtan Uca Sistem Mimarisi
+## 2. Uçtan Uca Mimari (v2.0)
 
 ```text
-ilan.gov.tr JSON API ──► Collector (requests / Playwright) ──► SQLite DB
-        ▲                      │                                   │
-   APScheduler           PDF/DOCX + OCR                    NLP / ML Analiz
-   (periyodik)                                             ├ Gereksinim çıkarımı (v2)
-                                                           ├ Kategori modeli (51 sınıf)
-  FastAPI REST ◄────────────────────────────────────────── ├ Benzerlik + Anomali + Risk
-  Streamlit Panel (7 sekme) ◄───────────────────────────── └ Fiyat/Kırım Prototipi (EKAP)
-  Telegram & E-posta ◄── Kural Motoru (bildirim_kurallari.json)
+ilan.gov.tr JSON API ──► Collector (requests / Playwright) ──► SQLite (WAL)
+        ▲                      │                                    │
+   APScheduler           PDF/DOCX + OCR                     NLP / ML & Uygunluk
+   (6 saatte bir)                                           ├ Gereksinim çıkarımı (v2)
+                                                            ├ Kategori modeli (51 sınıf)
+  Modern Web UI (web/: Gece/Gündüz, Kanban) ◄── FastAPI ◄── ├ Benzerlik & Anomali (+ geri bildirim)
+  Streamlit Analiz Paneli (7 sekme)         ◄────────────── ├ Şirket Uygunluk Motoru (0-100)
+  İnteraktif Telegram Botu & SMTP           ◄────────────── └ EKAP Fiyat/Kırım Prototipi
 ```
 
-* **Tamamen yerel, hafif ve modüler:** CPU'da 4.033 ilanın tamamının analizi **~10 saniye**, harici API maliyeti **0 TL**.
+* **Docker Compose ile 4 servis tek komutla ayakta:** `api` (Web + REST) · `dashboard` · `scheduler` · `bot`
+* **Harici AI API maliyeti: 0 TL** · 4.033 ilanın analizi CPU'da **~10 saniye** · **GitHub Actions CI (`pytest 19/19`)**.
 
 <!--
 Konuşmacı Notu (Kişi 1 — ~45 sn):
-Sistem 3 ana katmandan oluşuyor: veri toplama, yapay zekâ analizi ve sunum/bildirim katmanı. Tüm bileşenler ortak SQLite veri tabanı üzerinden haberleşiyor.
+Sistem tamamen yerel ve modüler çalışıyor; Docker Compose ile 4 konteyner halinde tek komutla canlıya alınabiliyor.
 -->
 
 ---
 
 ## 3. Veri Toplama Evrimi ve Veri Seti
 
-* **İlk prototip (Playwright DOM kazıma):** Yalnızca başlık/link, yavaş ve menü linkleri karışıyordu.
-* **Nihai çözüm (JSON API + 3 kademeli yedek):**
-  1. `RequestsBackend`: Doğrudan `AdsByFilter` + `GetAdDetail` (5 sayfa = 100 ilan **~9 saniye**, 10x hızlı).
-  2. `PlaywrightBackend` (`--mode playwright`): Anti-bot koruması artarsa gerçek Chromium içinden `fetch()`.
-  3. `tools/browser_export.js` + `import`: Çevrimdışı / son çare dışa aktarım.
-* **Artımlı (Incremental) çekim:** Bilinen ilanlara ulaşınca otomatik durur; panelden tek tıkla veya `APScheduler` ile periyodik çalışır.
-* **Veri Seti:** **4.033 ilan** · **2.009 kurum** · **81 il** (3.388 KİK 4734, 345 DİK 2886, 300 diğer).
+* **Playwright DOM kazıma → JSON API geçişi:**
+  1. `RequestsBackend`: `AdsByFilter` + `GetAdDetail` (5 sayfa = 100 ilan **~9 saniye**, 10x hızlı).
+  2. `PlaywrightBackend` (`--mode playwright`): Anti-bot engeline karşı gerçek tarayıcı yedeği.
+  3. `tools/browser_export.js` + `import`: Çevrimdışı yedek akış.
+* **Artımlı (Incremental) çekim:** Bilinen ilanlara gelince otomatik durur; panelden tek tıkla veya `APScheduler` ile çalışır.
+* **Doküman & OCR:** `pdfplumber` → `pypdf` → metin katmanı olmayan taranmış PDF'lerde **Tesseract OCR (`tur+eng`)**.
+* **Veri Seti:** **4.033 ilan** · **2.009 kurum** · **81 il** (3.388 KİK 4734 · 345 DİK 2886 · 300 diğer).
 
 ![Günlük ilan sayısı](../reports/gunluk_ilan.png)
 
 <!--
 Konuşmacı Notu (Kişi 1 — ~1 dk):
-Hafta sonları ilan yayımlanmadığı ve Pazartesi günleri belirgin bir yığılma olduğu grafikte net biçimde görülüyor. Ayrıca taranmış PDF şartnameler için opsiyonel Tesseract OCR desteği eklendi.
+Hafta sonları ilan yayımlanmıyor, Pazartesi günleri belirgin bir yığılma oluşuyor. Docker imajında Tesseract OCR hazır kurulu geliyor.
 -->
 
 ---
 
 ## 4. Gereksinim Çıkarımı ve 100 İlan Doğrulaması
 
-* 4734 KİK yeterlik maddelerinden **23 belge/şart türü** (iş deneyimi `%`, ISO 9001/27001, TSE/HYB, numune, mali yeterlik, fiyat dışı unsur, kısmi teklif, marka ifadesi) ve 2886 DİK tablo/metinlerinden **muhammen bedel (%79,9 kapsam)** çıkarılır.
+* 4734 KİK yeterlik maddelerinden **23 belge/şart türü** ve 2886 DİK tablo/metinlerinden **muhammen bedel (%79,9 kapsam)** çıkarılır.
 * **100 İlanlık Elle Etiketlenmiş Doğrulama Seti (`seed=42`):**
-  * Hata analizinde gerçek EKAP şablon farkları yakalandı: `"kısmı teklif"` yazımı, `"TÜRKAK Akreditasyon Markası"` yanlış pozitifi, `"fiyat dışındaki unsurlar"` kalıbı ve 2886 çok sütunlu tablo okuyucu.
+  * Gerçek EKAP şablon farkları yakalandı: `"kısmı teklif"`, `"TÜRKAK Akreditasyon Markası"` yanlış pozitifi, `"fiyat dışındaki unsurlar"` ve 2886 çok sütunlu tablo okuyucu.
   * **Sonuç:** 11 alanda **Macro-F1: 0,609 → 0,988** · **Micro-F1: 0,992**.
 
 ![Gereksinim doğruluk grafiği](../reports/gereksinim_dogruluk.png)
 
 <!--
 Konuşmacı Notu (Kişi 2 — ~1 dk):
-Elle etiketlediğimiz 100 gerçek ilanlık test seti sayesinde EKAP şablonundaki "kısmı teklif" gibi gerçek saha hatalarını yakaladık ve F1 skorunu 0,609'dan 0,988'e yükselttik.
+Elle etiketlediğimiz 100 ilanlık doğrulama seti sayesinde EKAP şablonundaki gerçek yazım farklılıklarını yakalayıp Macro-F1'i 0,609'dan 0,988'e çıkardık.
 -->
 
 ---
 
 ## 5. Metin Sınıflandırma Deneyleri (24 Model × 5 Katlı CV)
 
-* **Görev A:** İhale türü (5 sınıf, 4.014 örnek) → En iyi **Macro-F1: 0,959** (tam metin).
-* **Görev B:** Alt kategori (51 sınıf, 2.861 örnek; çoğunluk tabanı **%10,3**) →
+* **Görev A — İhale Türü (5 sınıf, 4.014 örnek):** En iyi **Macro-F1: 0,959**.
+* **Görev B — Alt Kategori (51 sınıf, 2.861 örnek; taban `%10,3`):**
   * En iyi model: **Kelime + Karakter (3–5 gram) TF-IDF + LinearSVC (`başlık + konu`)**
-  * **Doğruluk: %81,9** · **Macro-F1: 0,757** · Canlı sistemde `CalibratedClassifierCV` ile güven skoru.
-* **Kritik Ar-Ge Bulgusu:** Alt kategoride tam metin eklemek skoru düşürüyor (`0,757 → 0,742`), çünkü yasal KİK kalıp cümleleri sinyali seyreltiyor. Karakter n-gramları Türkçenin eklemeli yapısını stemmer gerekmeden yakalıyor.
+  * **Doğruluk: %81,9** · **Macro-F1: 0,757** · `CalibratedClassifierCV` ile güven skoru.
+* **Kritik Bulgu:** Tam metin eklemek skoru düşürüyor (`0,757 → 0,742`) çünkü standart yasal KİK kalıp cümleleri sinyali sulandırıyor; karakter n-gramları Türkçenin eklemeli yapısını stemmer olmadan yakalıyor.
 
 ![Alt kategori karşılaştırması](../reports/model_karsilastirma_alt_kategori.png)
 
 <!--
 Konuşmacı Notu (Kişi 2 — ~1 dk):
-Neden LLM/BERT yerine bu mimariyi seçtiğimizi sorarsanız: sıfır API maliyeti, ~10 saniye eğitim+tahmin hızı ve 51 sınıflı zorlu bir görevde %81,9 doğruluk elde ettik.
+Parser'da 'ihale konusu' alanını ayrıca ayıklamamız alt kategori başarısını doğrudan artırdı ve eğitim süresini 10 kat kısalttı.
 -->
 
 ---
 
-## 6. Benzerlik, Anomali ve Katılım Zorluğu Skoru
+## 6. Benzerlik, Anomali (+ Geri Bildirim) ve Zorluk Skoru
 
-* **Benzer İhale Arama:** `başlık + konu` TF-IDF kosinüs benzerliğiyle her ihale ve yüklenen şartname için en benzer 5 ihale (`skor ≥ 0,25`).
+* **Benzer İhale Arama:** `başlık + konu` TF-IDF kosinüs benzerliğiyle her ihale ve şartname için en benzer 5 ilan (`skor ≥ 0,25`, bellek önbellekli).
 * **Anomali Tespiti (3.356 KİK ilanı):**
-  * **İstatistiksel:** İhale türü bazında Z-skor standartlaştırma + 9 özellikte `IsolationForest` (`contamination=0.05`) + Türkçe gerekçe üretimi.
-  * **Kural tabanlı:** 7 günden kısa süre, 4734/12 marka ifadesi ve **olası ihale bölme** (aynı idare + aynı tür + `≥0,80` benzerlikte en az 2 başka ilan).
-  * **Sonuç:** **192 ilan (%5,7)** anomali işaretli (17'si olası ihale bölme). *Not: Denetimsiz önceliklendirme sinyalidir.*
-* **Katılım Zorluğu (Risk) Skoru (0–100):** Firma gözüyle açıklanabilir puanlama (Düşük: 3.363 · Orta: 609 · Yüksek: 61).
+  * İhale türü bazında Z-skor + 9 özellikte `IsolationForest` (`contamination=0.05`) + Türkçe gerekçeler.
+  * Kural tabanlı: `<7 gün` ilan süresi, 4734/12 marka ifadesi ve **olası ihale bölme** (aynı kurum + `≥0,80` benzerlikte ≥2 başka ilan).
+  * **Sonuç:** **192 ilan (%5,7)** anomali işaretli (17'si olası ihale bölme).
+  * **v2.0 Geri Bildirim Döngüsü:** Kullanıcılar anomalileri `normal / supheli / dogrulandi` olarak etiketleyebiliyor.
+* **Katılım Zorluğu (Risk) Skoru (0–100):** Düşük 3.363 · Orta 609 · Yüksek 61.
 
 <!--
 Konuşmacı Notu (Kişi 2 — ~1 dk):
-Anomali skoru kesin usulsüzlük iddiası değil, insan incelemesini hızlandıran açıklanabilir bir erken uyarı sinyalidir.
+Anomali tespiti kesin usulsüzlük iddiası değil önceliklendirme sinyalidir; v2.0'daki geri bildirim özelliğiyle zamanla etiketli veri birikmesini de sağladık.
 -->
 
 ---
 
-## 7. Fiyat & Kırım Oranı Analizi Prototipi (EKAP Şeması)
+## 7. Şirket Portalı & Otomatik İhale Uygunluk Motoru (v2.0)
 
-* **Kısıt:** `ilan.gov.tr` aktif KİK ilanlarında yaklaşık maliyet (`attrEstimatedPrice`) ve sözleşme bedeli yayımlanmıyor.
+* **Çok Kullanıcılı Kimlik Doğrulama (`ihalebot/auth.py`):**
+  * PBKDF2-SHA256 (260.000 tur) parola hashleme · HMAC-SHA256 Bearer token · çıkışta token iptali (`/auth/cikis`) · giriş hız sınırlaması.
+* **Otomatik Uygunluk Motoru (`EligibilityMatcher`):**
+  * Şirketin belgeleri (ISO 9001/27001, TSE, CE…), iş deneyimi kapasitesi, hedef iller/türler ve anahtar kelimeleri ↔ ilan gereksinimleri.
+  * Çıktı: **0–100 Uygunluk Skoru**, **Karar (`Uygun` / `Koşullu Uygun` / `Uygun Değil`)**, **Eksik Belgeler** ve **Engeller**.
+* **Teklif Takip CRM (Kanban):** `İnceleniyor → Hazırlanıyor → Teklif Verildi → Kazanıldı` süreç takibi.
+* Yüklenen PDF/DOCX şartnamelerde de şirket oturumu açıksa **kişisel uygunluk skoru** otomatik hesaplanır.
+
+<!--
+Konuşmacı Notu (Kişi 3 — ~1 dk):
+v2.0'ın en güçlü farkı bu: artık her firma kendi profilini oluşturup hangi ihaleye kaç puanla uygun olduğunu ve hangi belgesinin eksik olduğunu tek ekranda görüyor.
+-->
+
+---
+
+## 8. EKAP Fiyat & Kırım Oranı Prototipi
+
+* **Kısıt:** `ilan.gov.tr` aktif KİK ilanlarında yaklaşık maliyet ve sonuç bedeli yayımlanmıyor.
 * **Prototip Çözüm (`ihalebot/analysis/price.py`):**
-  * EKAP sonuç ilanı şemasına uygun 120 kayıtlık örnek veri seti (`data/ornek/ekap_sonuc_ornek.csv`) + kullanıcının kendi EKAP CSV'sini yükleme desteği.
-  * Rekabet (`teklif_sayisi`) ↔ kırım oranı korelasyonu (`r = 0,532`); `≥%25` aşırı düşük teklif sinyali.
-  * **5 Katlı CV (Kırım Oranı Tahmini):** Taban MAE `5,28` puan → **Ridge Regresyon MAE `2,20` puan (`R² = 0,836`)**, Random Forest MAE `2,88`.
+  * 120 kayıtlık EKAP sonuç şeması örnek CSV'si (`data/ornek/ekap_sonuc_ornek.csv`) + kullanıcının kendi gerçek EKAP CSV'sini yükleme desteği.
+  * Teklif sayısı ↔ kırım oranı korelasyonu (`r = 0,532`); `≥%25` aşırı düşük teklif uyarısı.
+  * **5 Katlı CV:** Taban MAE `5,28` puan → **Ridge Regresyon MAE `2,20` puan (`R² = 0,836`)**, Random Forest MAE `2,88`.
 
 ![Fiyat ve kırım prototipi](../reports/fiyat_kirim_prototip.png)
 
 <!--
-Konuşmacı Notu (Kişi 2 / Kişi 3 — ~45 sn):
-ilan.gov.tr verisindeki kısıtı aşmak için EKAP sonuç CSV'si takıldığında anında çalışacak uçtan uca fiyat ve kırım tahmini prototipini de sisteme entegre ettik.
+Konuşmacı Notu (Kişi 2 — ~45 sn):
+Gerçek EKAP sonuç dışa aktarımı yüklendiğinde hiçbir kod değişikliği gerekmeden kırım oranı ve sözleşme bedeli tahmini üretilebiliyor.
 -->
 
 ---
 
-## 8. Backend, REST API, Panel ve Bildirimler
+## 9. Modern Web Arayüzü, Streamlit Paneli ve İnteraktif Telegram Botu
 
-* **SQLite Katmanı (`db.py`):** 4 tablo (`ihaleler`, `analizler`, `bildirimler`, `calisma_log`), idempotent `upsert`, mükerrer bildirim engeli.
-* **FastAPI REST (`api/main.py`):** 14 uç nokta (`/ihaleler`, `/anomaliler`, `/sartname/analiz`, `/ocr/durum`, `/fiyat/*`, `/gorevler/calistir`, `/bildirimler/*`) + otomatik Swagger (`/docs`).
-* **Streamlit Paneli (`dashboard/app.py` — 7 Sekme):**
-  * Genel Bakış · İhaleler & Detay · Risk & Anomali · Model Performansı · Şartname Analizi (+ OCR) · Fiyat & Kırım Prototipi · Bildirimler
-  * Sol kenar çubuğundan **tek tıkla "Yeni İhaleleri Çek & Analiz Et"**.
-* **Bildirim Motoru (`notify/`):** JSON kuralları, Türkçe büyük/küçük harf uyumu, Telegram Bot API (`--check-bot`, `--test`, `--limit`) ve SMTP e-posta.
+* **Özel Modern Web Arayüzü (`web/` — `http://localhost:8000`):**
+  * Gündüz / Gece modu (Light/Dark theme), **Şirketime Uygun** sekmesi, sürükle/durum güncelleyebilen **Kanban Takip Panosu**, kayar **Detay Çekmecesi**, canlı veri çekim ve şartname analizi.
+* **Streamlit Analiz Paneli (`dashboard/app.py` — `http://localhost:8501`):**
+  * 7 sekme (Genel Bakış, İhaleler, Risk/Anomali, Model Performansı, Şartname+OCR, Fiyat/Kırım, Bildirimler) + tek tıkla canlı güncelleme.
+* **İnteraktif Telegram Botu (`ihalebot/notify/telegram_bot.py`):**
+  * `/start`, `/help`, `/istatistik`, `/ara <kelime>`, `/uygun [eposta]` (bağlı `chat_id` yetki korumalı) + şirket bazlı otomatik anlık bildirimler.
 
 <!--
 Konuşmacı Notu (Kişi 3 — ~1 dk):
-Tüm arka uç, 14 uç noktalı REST API, 7 sekmeli etkileşimli panel ve Telegram/e-posta bildirimleri 13 otomatik pytest testiyle doğrulandı.
+Hem son kullanıcı firmalar için şık bir modern web uygulaması hem Ar-Ge ekibi için 7 sekmeli Streamlit paneli hem de mobil erişim için interaktif Telegram botu sunuyoruz.
 -->
 
 ---
 
-## 9. Canlı Demo Akışı (5 Dakika)
+## 10. Canlı Demo Akışı (5 Dakika)
 
-1. **Tek Tıkla Canlı Çekim:** Kenar çubuğundan artımlı ihale çekimi ve analiz güncelleme.
-2. **Filtreleme & Risk/Anomali:** Aktif Mal Alımı ilanında yeterlik şartları, zorluk skoru ve benzer ihaleler.
-3. **Şartname Yükleme + OCR:** Örnek şartnamenin anlık analizi (gereksinimler + kategori + benzer ihaleler).
-4. **Fiyat & Kırım Prototipi:** İnteraktif sözleşme bedeli ve kırım oranı tahmini.
-5. **Telegram Anlık Bildirim:** Panelden tek tıkla canlı Telegram test mesajı.
+1. **Modern Web Arayüzü (`localhost:8000`):** Kayıt/giriş, Gece/Gündüz modu, **Şirketime Uygun** skorlama, Detay Çekmecesi ve **Kanban CRM**'e ihale ekleme.
+2. **Canlı Veri Güncelleme & Şartname OCR:** Tek tıkla artımlı çekim + örnek şartname analizi (kişisel uygunluk skoruyla).
+3. **Streamlit Ar-Ge & Fiyat Prototipi (`localhost:8501`):** 100 ilan v1→v2 grafiği + interaktif kırım/sözleşme bedeli tahmini.
+4. **Telegram Bot & Bildirim:** `/istatistik`, `/ara yazılım`, `/uygun` komutları ve tek tıkla anlık bildirim.
 
-*(Detaylı zaman planı ve çevrimdışı B planı: `docs/CANLI_DEMO_SENARYOSU.md`)*
+*(Adım adım senaryo ve çevrimdışı B planı: `docs/CANLI_DEMO_SENARYOSU.md`)*
 
 <!--
 Konuşmacı Notu (Kişi 3 — ~30 sn + 5 dk canlı demo):
-Şimdi canlı uygulamaya geçip bu 5 adımı doğrudan Streamlit paneli ve Telegram üzerinden gösterelim.
+Şimdi canlı uygulamaya geçip bu akışı doğrudan tarayıcı ve Telegram üzerinden gösterelim.
 -->
 
 ---
 
-## 10. Kısıtlar ve Doğrulama Özeti
+## 11. Doğrulama Özeti ve Kısıtlar
 
-| Boyut | Mevcut Durum | Kısıt / Açıklama |
+| Boyut | Mevcut Durum | Kısıt / Not |
 |---|---|---|
 | Gereksinim çıkarımı | **Macro-F1: 0,988** (100 ilan) | EKAP şablon değişikliklerinde kural güncellemesi gerekir |
 | Kategori sınıflandırma | **%81,9 doğruluk** (51 sınıf) | Üst üste binen alt kategorilerde doğal belirsizlik |
-| Anomali tespiti | 192 işaretli ilan (%5,7) | Etiketli usulsüzlük seti olmadığı için denetimsiz sinyal |
-| Fiyat / kırım tahmini | Prototip hazır (**R²: 0,836**) | `ilan.gov.tr`'de yaklaşık maliyet yok; gerçek EKAP CSV gerekir |
-| Şartname PDF / OCR | `pdfplumber` + `pypdf` + opsiyonel OCR | EKAP şartname dosyaları oturum gerektirir; kullanıcı yükler |
-| Test kapsamı | **pytest 13/13 geçiyor** | Parser, NLP v2, OCR, DB, Fiyat modeli, Bildirim ve API |
+| Anomali tespiti | 192 işaretli ilan (`%5,7`) | Denetimsiz sinyal + v2.0 geri bildirim döngüsüyle iyileşebilir |
+| Fiyat / kırım tahmini | Prototip (**R²: 0,836**) | `ilan.gov.tr`'de yaklaşık maliyet yok; gerçek EKAP CSV gerekir |
+| Otomatik test & CI | **GitHub Actions `19/19` ✅** | Parser, NLP v2, OCR, Fiyat, Auth, Uygunluk, CRM, Bot, API |
 
 <!--
 Konuşmacı Notu (Kişi 2 — ~45 sn):
-Akademik dürüstlük gereği sistemin sınırlarını ve veri kaynağı kaynaklı kısıtları şeffaf biçimde raporladık.
+Tüm kısıtlarımızı şeffafça belgeledik; sistemin tüm ana akışları 19 otomatik test ve GitHub Actions CI ile doğrulanıyor.
 -->
 
 ---
 
-## 11. Gelecek Çalışmalar ve Sonuç
+## 12. Gelecek Çalışmalar ve Sonuç
 
 * **Gelecek Adımlar:**
-  1. EKAP sonuç ilanlarının otomatik bağlanmasıyla gerçek zamanlı fiyat & rekabet tahmini.
-  2. Kural tabanlı gereksinim çıkarımının Türkçe BERT NER (BERTurk) ile hibrit karşılaştırması.
-  3. Kullanıcı geri bildirimleriyle ("ilgili / ilgisiz") kişiselleştirilmiş ihale öneri motoru.
-  4. Zamanlayıcı ile biriken çok aylık veri üzerinden mevsimsel trend ve kurum bazlı analiz.
-* **Sonuç:** `ilan.gov.tr` ihale ekosisteminde veri toplamadan NLP/ML analizine, REST API'den 7 sekmeli panele ve Telegram bildirimlerine kadar çalışan, test edilmiş ve genişletilebilir bir dijital dönüşüm ürünü geliştirilmiştir.
+  1. EKAP sonuç ilanlarının doğrudan entegrasyonuyla canlı fiyat & rekabet modeli.
+  2. Kural tabanlı NLP'nin Türkçe BERT NER (BERTurk) ile hibrit karşılaştırması.
+  3. Yüksek trafikli canlı dağıtım için SQLite → PostgreSQL + Redis geçişi.
+  4. Anomali geri bildirimleri ve Kanban kazanma geçmişiyle kişiselleştirilmiş öneri motoru.
+* **Sonuç:** Kamu ihale ekosisteminde veri toplama, yapay zekâ analizi, şirket uygunluk eşleştirme, CRM ve mobil bot bildirimlerini bir araya getiren, Docker ile tek komutta çalışan bir dijital dönüşüm ürünü geliştirilmiştir.
 
 **Teşekkürler — Sorularınızı alabiliriz.**
 
 <!--
 Konuşmacı Notu (Kapanış — ~30 sn):
-Dinlediğiniz için teşekkür ederiz. Modüllerimiz veya teknik kararlarımız hakkında sorularınızı memnuniyetle yanıtlarız.
+Dinlediğiniz için teşekkür ederiz, sorularınızı memnuniyetle yanıtlarız.
 -->

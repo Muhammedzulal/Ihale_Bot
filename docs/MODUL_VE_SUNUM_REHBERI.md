@@ -46,25 +46,23 @@ Bu doküman, 3 kişilik ekip üyelerinin sunum öncesinde kendi modüllerine hâ
 
 ---
 
-### Kişi 3 — Backend, Panel ve Bildirim Entegrasyonu (`ihalebot/db.py`, `api/`, `dashboard/`, `ihalebot/notify/`)
+### Kişi 3 — Backend, Web/Panel, Şirket Portalı ve Bildirim Entegrasyonu (`ihalebot/db.py`, `ihalebot/auth.py`, `ihalebot/services/`, `api/`, `web/`, `dashboard/`, `ihalebot/notify/`)
 
-1. **Veri Tabanı Katmanı (`db.py`)**
-   - Harici ORM gerektirmeyen standart `sqlite3` katmanı; 4 tablo: `ihaleler`, `analizler` (`ON DELETE CASCADE`), `bildirimler` (`PRIMARY KEY (ihale_id, kanal, kural)` ile mükerrer gönderim engeli) ve `calisma_log`.
-   - `upsert_ihaleler` idempotent çalışır (aynı ilan tekrar çekilirse günceller, yeni ID listesini bildirim modülüne döndürür). JSON alanlar (`gereksinimler`, `benzerler`, `anomali_nedenleri` vb.) yazarken serileştirilir, okurken otomatik çözülür.
-2. **REST API (`api/main.py`)**
-   - FastAPI tabanlı 14 uç noktalı servis: `/saglik`, `/ihaleler`, `/ihaleler/{id}`, `/istatistikler`, `/filtreler`, `/anomaliler`, `/model/metrikler`, `/ocr/durum`, `POST /sartname/analiz` (`ocr` parametreli), `GET/POST /fiyat/analiz`, `POST /fiyat/tahmin`, `POST /gorevler/calistir`, `/bildirimler/kurallar`, `/bildirimler/onizleme` ve `POST /bildirimler/test`.
-3. **Kullanıcı Paneli (`dashboard/app.py`)**
-   - Streamlit + Plotly ile **7 sekmeli** etkileşimli arayüz ve sol kenar çubuğunda **tek tıkla "🔄 Yeni İhaleleri Çek & Analiz Et"** güncelleme aracı:
-     1. `📊 Genel bakış`: KPI kartları, günlük zaman serisi, il/sektör/kurum dağılımları
-     2. `📋 İhaleler`: Seçilebilir tablo, CSV indirme, ihale detay + gereksinim + benzer ihale kartı
-     3. `⚠️ Risk & anomali`: Zorluk dağılımı ve gerekçeli anomali tablosu
-     4. `🧪 Model performansı`: 24 deney karşılaştırması, sınıf bazlı F1, karıştırılan çiftler ve **100 ilanlık gereksinim doğrulama sonuçları**
-     5. `📄 Şartname analizi`: PDF/DOCX/TXT yükleme, opsiyonel Tesseract OCR desteği ve canlı demo için tek tıkla örnek şartname doldurma
-     6. `💰 Fiyat & kırım (Prototip)`: EKAP sonuç CSV analizi, rekabet-kırım grafikleri ve interaktif kırım/bedel tahmini
-     7. `🔔 Bildirimler`: Kural ekleme/silme, eşleşen ihale önizleme ve tek tıkla canlı Telegram/e-posta test bildirimi
-   - *Sunum dokümanları:* Hazır 11 slaytlık sunum içeriği için `docs/SUNUM_SLAYTLARI.md`, 5 dakikalık adım adım canlı demo akışı için `docs/CANLI_DEMO_SENARYOSU.md` dosyalarına bakın.
-4. **Bildirim Sistemi (`notify/__init__.py`)**
-   - `config/bildirim_kurallari.json` üzerinden anahtar kelime, il, ihale türü, kategori ve maksimum zorluk skoru filtreleriyle çalışır; Türkçe büyük/küçük harf (`İ/i`, `I/ı`) dönüşümünü doğru yapar.
+1. **Veri Tabanı Katmanı (`db.py` — SQLite WAL + OOP Repository)**
+   - Harici ORM gerektirmeyen standart `sqlite3` (WAL modu, Türkçe büyük/küçük harf uyumlu `tr_lower` SQL fonksiyonu) ve OOP repository sınıfları (`CompanyRepository`, `TrackingRepository`, `RuleRepository`, `AnomalyFeedbackRepository`).
+   - Tablolar: `ihaleler`, `analizler`, `sirketler`, `sirket_takip`, `sirket_kurallar`, `anomali_geribildirim`, `bildirimler` (mükerrer gönderim engeli) ve `calisma_log`.
+2. **Kimlik Doğrulama & Uygunluk Motoru (`auth.py`, `services/matcher.py`)**
+   - `AuthService`: PBKDF2-SHA256 (260.000 tur) parola hashleme, HMAC-SHA256 imzalı Bearer token, çıkışta token iptali (`POST /auth/cikis`) ve brute-force hız sınırlaması.
+   - `EligibilityMatcher`: Şirket belgeleri, iş deneyimi kapasitesi, hedef il/tür/kategori ve anahtar kelimelerini ilan gereksinimleriyle karşılaştırıp 0–100 **Uygunluk Skoru**, **Karar (`Uygun` / `Koşullu Uygun` / `Uygun Değil`)** ve **Eksik Belge** listesi üretir.
+3. **REST API (`api/main.py`) ve Modern Web Arayüzü (`web/`)**
+   - FastAPI tabanlı v2.0 servisi: `/` kök adresinden **özel Modern Web Arayüzü** (`web/index.html`, `web/app.js`, `web/styles.css` — Gece/Gündüz modu, Şirketime Uygun, Kanban Takip Panosu, Kayar Detay Çekmecesi), `/docs` altında Swagger belgeleri; kimlik (`/auth/*`), şirket portalı (`/sirket/*`), anomali geri bildirim, şartname+OCR, fiyat prototipi ve bildirim uç noktaları.
+4. **Streamlit Analiz Paneli (`dashboard/app.py`)**
+   - 7 sekmeli Ar-Ge & analiz arayüzü ve sol kenar çubuğunda tek tıkla **"🔄 Yeni İhaleleri Çek & Analiz Et"** aracı.
+5. **Bildirim Sistemi & İnteraktif Telegram Botu (`notify/__init__.py`, `notify/telegram_bot.py`)**
+   - Global ve şirket bazlı (`min_uygunluk` eşikli) Telegram / e-posta bildirimleri + long-polling Telegram botu (`/start`, `/help`, `/istatistik`, `/ara`, `/uygun` — `chat_id` eşleştirme korumalı).
+6. **Canlıya Alma & CI (`Dockerfile`, `docker-compose.yml`, `.github/workflows/ci.yml`)**
+   - Docker Compose ile 4 servis (`api`, `dashboard`, `scheduler`, `bot`) ve Tesseract OCR destekli imaj; GitHub Actions CI üzerinde otomatik sözdizimi ve `pytest` (19/19) doğrulaması.
+   - *Sunum dokümanları:* Hazır 12 slaytlık sunum için `docs/SUNUM_SLAYTLARI.md` + `docs/Ihale_Bot_Sunum.pptx`, 5 dakikalık adım adım canlı demo akışı için `docs/CANLI_DEMO_SENARYOSU.md` dosyalarına bakın.
 
 ---
 

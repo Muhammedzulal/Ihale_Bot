@@ -62,7 +62,7 @@ class TelegramBotHandler:
         )
         r.raise_for_status()
 
-    def handle_command(self, text: str) -> str:
+    def handle_command(self, text: str, chat_id: str | int | None = None) -> str:
         """Gelen mesaj metnini ayrıştırır ve yanıt metnini (HTML) döndürür."""
         raw = (text or "").strip()
         if not raw:
@@ -86,7 +86,7 @@ class TelegramBotHandler:
         if cmd == "/ara":
             return self._search_text(arg)
         if cmd == "/uygun":
-            return self._eligible_text(arg)
+            return self._eligible_text(arg, chat_id=chat_id)
         return "❓ Bilinmeyen komut. Kullanılabilir komutlar için /help yazın."
 
     @staticmethod
@@ -128,13 +128,31 @@ class TelegramBotHandler:
             )
         return "\n".join(lines)
 
-    def _eligible_text(self, email: str) -> str:
-        if not email or "@" not in email:
-            return "🏢 Lütfen kayıtlı şirket e-postanızı yazın. Örnek:\n<code>/uygun ihale@sirket.com</code>"
+    def _eligible_text(self, email: str, chat_id: str | int | None = None) -> str:
+        cid_str = str(chat_id) if chat_id is not None else ""
         with db.connect() as conn:
-            company = db.CompanyRepository(conn).get_by_email(email)
+            repo = db.CompanyRepository(conn)
+            company = None
+            if email and "@" in email:
+                company = repo.get_by_email(email)
+            elif not email and cid_str:
+                for c in repo.list_active():
+                    if str(c.get("telegram_chat_id") or "") == cid_str:
+                        company = c
+                        break
+            else:
+                return "🏢 Lütfen kayıtlı şirket e-postanızı yazın (veya profilinize Telegram Chat ID bağlayın). Örnek:\n<code>/uygun ihale@sirket.com</code>"
+
             if not company:
-                return f"❌ <code>{escape(email)}</code> ile kayıtlı aktif şirket bulunamadı."
+                if email:
+                    return f"❌ <code>{escape(email)}</code> ile kayıtlı aktif şirket bulunamadı."
+                return "🏢 Bu Telegram sohbetine bağlı bir şirket profili yok. Önce web panelden Telegram Chat ID bilginizi kaydedin veya <code>/uygun eposta</code> yazın."
+
+            # Şirket bir Telegram sohbetine bağlandıysa başka bir sohbetin sorgulamasını engelle
+            linked_cid = str(company.get("telegram_chat_id") or "").strip()
+            if cid_str and linked_cid and linked_cid != cid_str:
+                return "🔒 Bu şirket hesabı başka bir Telegram sohbetine bağlıdır; erişim reddedildi."
+
             rows = [
                 db._decode(r)
                 for r in conn.execute(
@@ -179,7 +197,7 @@ class TelegramBotHandler:
                     chat_id = (msg.get("chat") or {}).get("id")
                     text = msg.get("text") or ""
                     if chat_id and text.startswith("/"):
-                        reply = self.handle_command(text)
+                        reply = self.handle_command(text, chat_id=chat_id)
                         self.send_reply(chat_id, reply)
             except KeyboardInterrupt:
                 log.info("Telegram bot durduruldu.")

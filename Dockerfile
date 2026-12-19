@@ -1,4 +1,4 @@
-# Production Dockerfile — İhale Bot (API + Dashboard + Scheduler)
+# Production Dockerfile — İhale Bot (API + Modern Web + Dashboard + Scheduler + Telegram Bot)
 FROM python:3.11-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -8,14 +8,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Sistem bağımlılıkları (tzdata + healthcheck için curl)
+# Sistem bağımlılıkları (tzdata, healthcheck için curl, taranmış PDF OCR için Tesseract + Türkçe dil paketi)
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl tzdata \
+    && apt-get install -y --no-install-recommends curl tzdata tesseract-ocr tesseract-ocr-tur \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
 RUN pip install --upgrade pip \
-    && pip install -r requirements.txt
+    && pip install -r requirements.txt pytesseract
 
 COPY ihalebot ./ihalebot
 COPY api ./api

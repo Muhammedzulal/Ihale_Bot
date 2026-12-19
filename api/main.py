@@ -180,6 +180,19 @@ def auth_ben(company: dict = Depends(get_current_company)):
     return company
 
 
+@app.post("/auth/cikis", tags=["kimlik"])
+def auth_cikis(authorization: Optional[str] = Header(None)):
+    """Geçerli Bearer token'ı iptal ederek oturumu güvenli biçimde kapatır."""
+    token = _extract_bearer(authorization)
+    if not token:
+        raise HTTPException(401, "Çıkış için geçerli Bearer token gerekiyor")
+    try:
+        auth_service.revoke_token(token)
+    except AuthError as e:
+        raise HTTPException(401, str(e)) from e
+    return {"durum": "oturum kapatıldı"}
+
+
 # ------------------------------------------------------------------ Şirket Profili, Uygunluk & Takip
 
 @app.get("/sirket/profil", tags=["sirket"])

@@ -12,12 +12,14 @@ FIX = json.loads((Path(__file__).parent / "fixtures" / "ornek_ilanlar.json").rea
 @pytest.fixture()
 def tmp_db(tmp_path, monkeypatch):
     from ihalebot import config
+    from ihalebot.auth import auth_service
     from ihalebot.services.analyzer_cache import analyzer_cache
 
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "platform_test.db")
     monkeypatch.setattr(config, "SECRET_KEY", "test-secret-key-123456")
     monkeypatch.setattr(config, "ADMIN_API_KEY", "secret-admin-key")
     analyzer_cache.invalidate()
+    auth_service.clear_security_state()
     return tmp_path / "platform_test.db"
 
 
@@ -267,4 +269,44 @@ def test_telegram_bot_commands(tmp_db):
 
     uygun_msg = bot.handle_command("/uygun bot@demircelik.com")
     assert "Demir Çelik A.Ş." in uygun_msg
+
+    # Chat ID bağlı şirket için yetkisiz sohbet reddedilmeli, yetkili sohbet e-postasız da çalışmalı
+    auth_service.register(
+        ad="Korumalı Bilişim A.Ş.",
+        eposta="guvenli@bilisim.com",
+        sifre="123456",
+        anahtar_kelimeler=["yazılım"],
+        telegram_chat_id="555111",
+    )
+    denied = bot.handle_command("/uygun guvenli@bilisim.com", chat_id="999000")
+    assert "reddedildi" in denied.lower()
+    auto_ok = bot.handle_command("/uygun", chat_id="555111")
+    assert "Korumalı Bilişim A.Ş." in auto_ok
+
+
+def test_auth_logout_and_rate_limit(tmp_db):
+    from fastapi.testclient import TestClient
+    from api.main import app
+    from ihalebot.auth import AuthError, auth_service
+
+    client = TestClient(app)
+    reg = client.post("/auth/kayit", json={
+        "ad": "Güvenlik Test A.Ş.",
+        "eposta": "sec@test.com",
+        "sifre": "Parola123",
+    })
+    assert reg.status_code == 200
+    token = reg.json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Çıkış sonrası aynı token reddedilmeli
+    assert client.post("/auth/cikis", headers=headers).status_code == 200
+    assert client.get("/auth/ben", headers=headers).status_code == 401
+
+    # Kaba kuvvet denemesi hız sınırına takılmalı
+    for _ in range(auth_service.MAX_LOGIN_ATTEMPTS):
+        with pytest.raises(AuthError):
+            auth_service.login("sec@test.com", "yanlis-sifre")
+    with pytest.raises(AuthError, match="Çok fazla başarısız"):
+        auth_service.login("sec@test.com", "Parola123")
 
