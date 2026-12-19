@@ -83,3 +83,14 @@ class RuleUpdateRequest(BaseModel):
 class AnomalyFeedbackRequest(BaseModel):
     etiket: Literal["gercek_anomali", "normal"]
     aciklama: str = Field("", max_length=500)
+
+
+class TextAnalyzeRequest(BaseModel):
+    metin: str = Field(..., min_length=20, max_length=500_000, description="Analiz edilecek şartname veya ilan metni")
+    baslik: str = Field("Yapıştırılan Metin", max_length=240)
+
+
+class UrlAnalyzeRequest(BaseModel):
+    url: str = Field(..., min_length=10, max_length=1000, description="PDF, DOCX, HTML veya TXT dosya bağlantısı")
+    ocr: bool = True
+

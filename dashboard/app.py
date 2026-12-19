@@ -1004,47 +1004,107 @@ with tab_analiz:
                         db.FeedbackRepository(conn).add(fb_id, fb_etiket, company["id"] if company else None, fb_not)
                     st.success("Geri bildiriminiz kaydedildi. Teşekkürler!")
 
-# ------------------------------------------------------------------ 6. ŞARTNAME ANALİZİ (+ OCR + ŞİRKET UYGUNLUĞU)
+# ------------------------------------------------------------------ 6. ŞARTNAME ANALİZİ (+ OCR + ŞİRKET UYGUNLUĞU + DİREKT İHALE SEÇİMİ)
 with tab_sartname:
     from ihalebot.collector.documents import ocr_available
 
-    st.markdown(
-        "Bir **şartname veya ilan dosyası** (PDF, DOCX, TXT) yükleyin ya da metni yapıştırın; "
-        "kritik gereksinimler, tahmini kategori, benzer ihaleler ve (giriş yaptıysanız) **şirketinize uygunluk skoru** anında çıkarılır."
+    st.info(
+        "💡 **PDF Bulma Kolaylığı:** `ilan.gov.tr` sayfasında PDF şartname paylaşılmaz; tam teknik/idari şartname PDF'i "
+        "[EKAP İhale Arama](https://ekap.kik.gov.tr/EKAP/Ortak/IhaleArama/index.html) üzerinden İKN ile indirilir. "
+        "İndirme yapmadan aşağıdan **sistemdeki herhangi bir ihaleyi seçip** veya **hazır örnek şartnameyi** yükleyerek anında analiz edebilirsiniz."
     )
     ocr_info = ocr_available()
     use_ocr = st.checkbox(
         f"Taranmış PDF'lerde OCR dene ({'Tesseract hazır ✅' if ocr_info['hazir'] else 'Tesseract kurulu değil'})",
         value=ocr_info["hazir"],
     )
-    up = st.file_uploader("Dosya", type=["pdf", "docx", "txt", "html"])
-    txt = st.text_area("veya metni yapıştırın", height=150)
-    if st.button("Analiz Et", type="primary") and (up or txt.strip()):
+    s_mode = st.radio(
+        "Analiz Kaynağı",
+        ["📄 Dosya Yükle (PDF/DOCX/TXT)", "⚡ Sistemdeki İhaleden Seç", "📝 Metin Yapıştır / Hazır Örnek"],
+        horizontal=True,
+    )
+
+    up = None
+    txt = ""
+    chosen_tender_rec = None
+    run_spec = False
+
+    if s_mode.startswith("📄"):
+        up = st.file_uploader("Dosya", type=["pdf", "docx", "txt", "html"])
+        run_spec = st.button("Analiz Et", type="primary", key="spec_btn_file") and bool(up)
+    elif s_mode.startswith("⚡"):
+        st_q = st.text_input("İhale ara (başlık, kurum veya İKN)", placeholder="Örn: yazılım, çelik, 2026/")
+        cand_df = f.copy()
+        if st_q.strip():
+            cand_df = cand_df[
+                cand_df["baslik"].str.contains(st_q.strip(), case=False, na=False)
+                | cand_df["kurum"].str.contains(st_q.strip(), case=False, na=False)
+                | cand_df["ikn"].fillna("").str.contains(st_q.strip(), case=False)
+            ]
+        cand_list = cand_df.head(40).to_dict("records")
+        if cand_list:
+            sel_tid = st.selectbox(
+                "Analiz edilecek ihaleyi seçin",
+                options=[r["id"] for r in cand_list],
+                format_func=lambda tid: next(
+                    (f"{r['baslik'][:75]} ({r['il'] or '-'} · İKN: {r['ikn'] or '-'})" for r in cand_list if r["id"] == tid),
+                    tid,
+                ),
+            )
+            if st.button("⚡ Seçili İhaleyi Doğrudan Analiz Et", type="primary", key="spec_btn_tender"):
+                chosen_tender_rec = detail(sel_tid)
+                run_spec = bool(chosen_tender_rec)
+        else:
+            st.warning("Eşleşen ihale bulunamadı.")
+    else:
+        demo_path = config.DATA_DIR / "ornek" / "ornek_sartname_demo.txt"
+        if demo_path.exists() and st.button("✨ Hazır Örnek Şartnameyi Doldur"):
+            st.session_state["spec_demo_txt"] = demo_path.read_text(encoding="utf-8")
+        txt = st.text_area("Şartname / ilan metnini yapıştırın", value=st.session_state.get("spec_demo_txt", ""), height=170)
+        run_spec = st.button("Metni Analiz Et", type="primary", key="spec_btn_txt") and bool(txt.strip())
+
+    if run_spec:
         from ihalebot.analysis import analyze_text
         from ihalebot.collector.documents import extract_text_with_info
 
         if up:
             info = extract_text_with_info(up.read(), up.name, use_ocr=use_ocr)
             text = info["metin"]
+            src_title = up.name
             if info.get("ocr_kullanildi"):
                 st.info("Taranmış PDF tespit edildi; Tesseract OCR ile metin çıkarıldı.")
+        elif chosen_tender_rec:
+            info = {"uyari": None}
+            text = chosen_tender_rec.get("metin") or chosen_tender_rec.get("konu") or ""
+            src_title = chosen_tender_rec.get("baslik") or chosen_tender_rec["id"]
+            st.caption(
+                f"İKN: `{chosen_tender_rec.get('ikn') or '-'}` · "
+                f"[ilan.gov.tr]({chosen_tender_rec.get('url')}) · "
+                f"[EKAP'ta PDF Ara](https://ekap.kik.gov.tr/EKAP/Ortak/IhaleArama/index.html)"
+            )
         else:
             info = {"uyari": None}
             text = txt
+            src_title = "Yapıştırılan Şartname"
+
         if not text.strip():
             st.error(f"Metin çıkarılamadı ({info.get('uyari') or 'taranmış PDF olabilir'}).")
         else:
             res = analyze_text(text)
             if company:
-                fake_tender = {
-                    "id": "sartname",
-                    "baslik": up.name if up else "Yüklenen Şartname",
-                    "konu": text[:2000],
-                    "tahmini_kategori": res.get("tahmini_kategori"),
-                    "gereksinimler": res.get("gereksinimler") or {},
-                }
+                eval_target = (
+                    {**chosen_tender_rec, "gereksinimler": res.get("gereksinimler") or {}}
+                    if chosen_tender_rec
+                    else {
+                        "id": "sartname",
+                        "baslik": src_title,
+                        "konu": text[:2000],
+                        "tahmini_kategori": res.get("tahmini_kategori"),
+                        "gereksinimler": res.get("gereksinimler") or {},
+                    }
+                )
                 st.markdown(f"### 🎯 {company['ad']} İçin Uygunluk Sonucu")
-                render_eligibility_card(MATCHER.evaluate(company, fake_tender).to_dict())
+                render_eligibility_card(MATCHER.evaluate(company, eval_target).to_dict())
                 st.divider()
             if res.get("tahmini_kategori"):
                 st.metric("Tahmini kategori", res["tahmini_kategori"], f"güven %{res['kategori_guven'] * 100:.0f}", delta_color="off")

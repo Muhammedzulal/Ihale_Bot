@@ -576,6 +576,7 @@ class IhaleApp {
               </div>
               <div class="tender-actions">
                 <button class="btn btn-soft btn-sm js-track" data-id="${this.esc(r.id)}">📌 Takibe Al</button>
+                <button class="btn btn-sm js-analyze" data-id="${this.esc(r.id)}">⚡ Analiz Et</button>
                 <a class="btn btn-sm" href="${this.esc(r.url)}" target="_blank" onclick="event.stopPropagation()">İlana Git ↗</a>
               </div>
             </article>`;
@@ -588,6 +589,12 @@ class IhaleApp {
           btn.addEventListener("click", async (e) => {
             e.stopPropagation();
             await this.quickTrack(btn.dataset.id);
+          });
+        });
+        box.querySelectorAll(".js-analyze").forEach((btn) => {
+          btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            this.openSpecForTender(btn.dataset.id);
           });
         });
       } catch (err) {
@@ -671,12 +678,19 @@ class IhaleApp {
                 </div>
               </div>
               <div class="tender-actions">
+                <button class="btn btn-soft btn-sm js-t-analyze" data-id="${this.esc(r.id)}">⚡ Analiz Et</button>
                 <button class="btn btn-sm">Detay →</button>
               </div>
             </article>`;
         }).join("");
         list.querySelectorAll(".tender-card").forEach((el) => {
           el.addEventListener("click", () => this.openTenderDrawer(el.dataset.id));
+        });
+        list.querySelectorAll(".js-t-analyze").forEach((btn) => {
+          btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            this.openSpecForTender(btn.dataset.id);
+          });
         });
       } catch (err) {
         list.innerHTML = `<div class="card">Hata: ${this.esc(err.message)}</div>`;
@@ -817,11 +831,107 @@ class IhaleApp {
     }
   }
 
-  /* ---------------- 5. ŞARTNAME ANALİZİ ---------------- */
+  /* ---------------- 5. ŞARTNAME ANALİZİ (4 KOLAY YÖNTEM) ---------------- */
+  openSpecForTender(ihaleId) {
+    this.closeDrawer();
+    this.pendingSpecTenderId = ihaleId;
+    this.switchView("spec");
+  }
+
+  copyText(text, label = "Kopyalandı") {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(
+        () => this.toast(`${label}: ${text}`),
+        () => this.toast(`Kopyalanamadı, metin: ${text}`, true)
+      );
+    } else {
+      this.toast(`${label}: ${text}`);
+    }
+  }
+
+  renderSpecResult(res, out) {
+    const uygHtml = res.uygunluk ? this.renderEligibilityBlock(res.uygunluk) : "";
+    const ih = res.ihale || null;
+    const ihBanner = ih ? `
+      <div class="card" style="background:var(--bg-subtle);margin-bottom:1rem;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.8rem;flex-wrap:wrap;">
+          <div>
+            <div style="font-weight:700;font-size:0.98rem;margin-bottom:0.25rem;">${this.esc(ih.baslik)}</div>
+            <div style="font-size:0.8rem;color:var(--muted);">
+              🏛 ${this.esc(ih.kurum || "-")} · 📍 ${this.esc(ih.il || "-")} · 📅 ${this.esc(ih.ihale_tarihi || "-")} · İKN: <b>${this.esc(ih.ikn || "-")}</b>
+            </div>
+          </div>
+          <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+            ${ih.ikn ? `<button class="btn btn-soft btn-sm js-res-copy-ikn" data-ikn="${this.esc(ih.ikn)}">📋 İKN Kopyala</button>` : ""}
+            <a class="btn btn-sm" href="/ihaleler/${encodeURIComponent(ih.id)}/metin-indir" download>⬇️ .txt İndir</a>
+            <a class="btn btn-sm" href="${this.esc(ih.ekap_arama_url)}" target="_blank">🏛️ EKAP'ta PDF Ara ↗</a>
+            <a class="btn btn-sm" href="${this.esc(ih.url)}" target="_blank">ilan.gov.tr ↗</a>
+          </div>
+        </div>
+        ${(ih.dosya_linkleri || []).length ? `
+          <div style="margin-top:0.6rem;display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;font-size:0.79rem;">
+            <span style="color:var(--muted);">İlan ekleri:</span>
+            ${ih.dosya_linkleri.map((f) => `<a class="pill pill-accent" href="${this.esc(f.url)}" target="_blank">📎 ${this.esc(f.ad)} ↗</a>`).join("")}
+          </div>` : ""}
+      </div>` : "";
+
+    out.innerHTML = `
+      ${ihBanner}
+      ${uygHtml}
+      <div class="grid-2" style="margin-top:1rem;">
+        <div class="card">
+          <h4 style="margin-bottom:0.7rem;">Çıkarılan Kritik Gereksinimler</h4>
+          <div style="margin-bottom:0.8rem;display:flex;gap:0.4rem;flex-wrap:wrap;">
+            ${res.tahmini_kategori ? `<span class="pill pill-accent">Kategori: ${this.esc(res.tahmini_kategori)} (%${Math.round((res.kategori_guven || 0) * 100)})</span>` : ""}
+            <span class="pill pill-neutral">${this.fmtNum(res.metin_uzunlugu)} karakter</span>
+            ${res.ocr_kullanildi ? `<span class="pill pill-ok">OCR kullanıldı</span>` : ""}
+            ${res.metin_yontemi ? `<span class="pill pill-neutral">${this.esc(res.metin_yontemi)}</span>` : ""}
+          </div>
+          <ul style="padding-left:1.15rem;display:flex;flex-direction:column;gap:0.4rem;font-size:0.88rem;">
+            ${(res.ozet || ["Belirgin bir şart bulunamadı."]).map((s) => `<li>${this.esc(s)}</li>`).join("")}
+          </ul>
+        </div>
+        <div class="card">
+          <h4 style="margin-bottom:0.7rem;">Benzer Geçmiş İhaleler</h4>
+          <div style="display:flex;flex-direction:column;gap:0.65rem;">
+            ${(res.benzer_ihaleler || []).map((b) => `
+              <div style="padding:0.65rem;border:1px solid var(--border);border-radius:12px;cursor:pointer;" class="js-sim" data-id="${this.esc(b.id)}">
+                <div style="font-weight:600;font-size:0.86rem;">${this.esc(b.baslik)}</div>
+                <div style="font-size:0.77rem;color:var(--muted);">${this.esc(b.kurum || "-")} (${this.esc(b.il || "-")}) · Benzerlik %${Math.round(b.skor * 100)}</div>
+              </div>`).join("") || "<p style='color:var(--muted);font-size:0.85rem;'>Benzer kayıt bulunamadı.</p>"}
+          </div>
+        </div>
+      </div>
+    `;
+    out.querySelectorAll(".js-sim").forEach((el) => {
+      el.addEventListener("click", () => this.openTenderDrawer(el.dataset.id));
+    });
+    const cpBtn = out.querySelector(".js-res-copy-ikn");
+    if (cpBtn) cpBtn.addEventListener("click", () => this.copyText(cpBtn.dataset.ikn, "İKN kopyalandı"));
+  }
+
   renderSpec() {
     const root = document.getElementById("view-root");
     root.innerHTML = `
-      <div class="card" style="margin-bottom:1.2rem;">
+      <div class="card" style="background:var(--bg-subtle);margin-bottom:1rem;display:flex;justify-content:space-between;align-items:center;gap:0.9rem;flex-wrap:wrap;">
+        <div style="font-size:0.84rem;color:var(--text-secondary);max-width:780px;">
+          <b>💡 PDF Bulmakta Zorlanıyor musunuz?</b> <code>ilan.gov.tr</code> sayfasında PDF şartname yer almaz; tam teknik/idari şartnameler <b>EKAP</b>'ta İKN ile indirilir.
+          Ancak indirme yapmadan hemen aşağıdan <b>Sistemdeki İhaleden Direkt Analiz</b> ile ilan metnini tek tıkla çözümleyebilir veya EKAP'tan indirdiğiniz PDF'i sürükleyebilirsiniz.
+        </div>
+        <a class="btn btn-soft btn-sm" href="https://ekap.kik.gov.tr/EKAP/Ortak/IhaleArama/index.html" target="_blank">🏛️ EKAP İhale Arama ↗</a>
+      </div>
+
+      <div class="toolbar" style="justify-content:space-between;">
+        <div style="display:flex;gap:0.45rem;flex-wrap:wrap;" id="spec-mode-tabs">
+          <button class="btn btn-primary btn-sm" data-mode="file">📄 Dosya Yükle (PDF/DOCX)</button>
+          <button class="btn btn-sm" data-mode="tender">⚡ Sistemdeki İhaleden Seç</button>
+          <button class="btn btn-sm" data-mode="text">📝 Metin Yapıştır / Örnek</button>
+          <button class="btn btn-sm" data-mode="url">🔗 PDF Linkinden Çek</button>
+        </div>
+        <button class="btn btn-soft btn-sm" id="btn-demo-spec">✨ Hazır Örnek Şartname ile Dene</button>
+      </div>
+
+      <div class="card" id="spec-panel-file" style="margin-bottom:1.2rem;">
         <div class="dropzone" id="spec-drop">
           <div style="font-size:2rem;">📄</div>
           <h4>Şartname veya İlan Dosyasını Sürükleyip Bırakın</h4>
@@ -832,64 +942,162 @@ class IhaleApp {
           </div>
         </div>
       </div>
+
+      <div class="card hidden" id="spec-panel-tender" style="margin-bottom:1.2rem;">
+        <h4 style="font-size:0.95rem;margin-bottom:0.65rem;">⚡ Sistemdeki İhalelerden Seçip Direkt Analiz Et (PDF İndirmeden)</h4>
+        <div style="display:flex;gap:0.55rem;margin-bottom:0.8rem;flex-wrap:wrap;">
+          <input class="input" id="spec-tender-q" placeholder="İhale başlığı, kurum veya İKN yazın (ör. yazılım, çelik, 2026/)..." style="flex:1;min-width:240px;" />
+          <button class="btn btn-primary btn-sm" id="spec-tender-search">İhale Ara</button>
+        </div>
+        <div id="spec-tender-hits" style="display:flex;flex-direction:column;gap:0.45rem;"></div>
+      </div>
+
+      <div class="card hidden" id="spec-panel-text" style="margin-bottom:1.2rem;">
+        <h4 style="font-size:0.95rem;margin-bottom:0.65rem;">📝 Şartname veya İlan Metnini Yapıştırın</h4>
+        <textarea class="textarea" id="spec-raw-text" rows="7" placeholder="EKAP veya ilan metnini buraya yapıştırın..."></textarea>
+        <div style="display:flex;gap:0.55rem;margin-top:0.7rem;">
+          <button class="btn btn-primary btn-sm" id="spec-analyze-text">Metni Analiz Et</button>
+        </div>
+      </div>
+
+      <div class="card hidden" id="spec-panel-url" style="margin-bottom:1.2rem;">
+        <h4 style="font-size:0.95rem;margin-bottom:0.65rem;">🔗 Kamuya Açık PDF / DOCX Bağlantısından Doğrudan Analiz</h4>
+        <div style="display:flex;gap:0.55rem;flex-wrap:wrap;">
+          <input class="input" id="spec-url-input" placeholder="https://.../sartname.pdf" style="flex:1;min-width:260px;" />
+          <button class="btn btn-primary btn-sm" id="spec-analyze-url">Bağlantıdan Analiz Et</button>
+        </div>
+        <p style="font-size:0.77rem;color:var(--muted);margin-top:0.45rem;">Kurum web sitelerinde paylaşılan doğrudan PDF/DOCX/TXT linklerini indirip (maks. 15 MB) analiz eder.</p>
+      </div>
+
       <div id="spec-result"></div>
     `;
 
-    const drop = document.getElementById("spec-drop");
-    const inp = document.getElementById("spec-file");
-    const analyze = async (file) => {
+    const out = document.getElementById("spec-result");
+    const switchMode = (mode) => {
+      document.querySelectorAll("#spec-mode-tabs button").forEach((b) => {
+        b.classList.toggle("btn-primary", b.dataset.mode === mode);
+      });
+      ["file", "tender", "text", "url"].forEach((m) => {
+        document.getElementById(`spec-panel-${m}`).classList.toggle("hidden", m !== mode);
+      });
+    };
+    document.querySelectorAll("#spec-mode-tabs button").forEach((b) => {
+      b.addEventListener("click", () => switchMode(b.dataset.mode));
+    });
+
+    const analyzeFile = async (file) => {
       if (!file) return;
-      const out = document.getElementById("spec-result");
       out.innerHTML = `<div class="card"><b>${this.esc(file.name)}</b> analiz ediliyor…</div>`;
       const fd = new FormData();
       fd.append("dosya", file);
       try {
         const res = await this.api("/sartname/analiz?ocr=true", { method: "POST", body: fd });
-        const uygHtml = res.uygunluk ? this.renderEligibilityBlock(res.uygunluk) : "";
-        out.innerHTML = `
-          ${uygHtml}
-          <div class="grid-2" style="margin-top:1rem;">
-            <div class="card">
-              <h4 style="margin-bottom:0.7rem;">Çıkarılan Kritik Gereksinimler</h4>
-              <div style="margin-bottom:0.8rem;">
-                ${res.tahmini_kategori ? `<span class="pill pill-accent">Kategori: ${this.esc(res.tahmini_kategori)} (%${Math.round((res.kategori_guven || 0) * 100)})</span>` : ""}
-                <span class="pill pill-neutral">${this.fmtNum(res.metin_uzunlugu)} karakter</span>
-                ${res.ocr_kullanildi ? `<span class="pill pill-ok">OCR kullanıldı</span>` : ""}
-              </div>
-              <ul style="padding-left:1.15rem;display:flex;flex-direction:column;gap:0.4rem;font-size:0.88rem;">
-                ${(res.ozet || ["Belirgin bir şart bulunamadı."]).map((s) => `<li>${this.esc(s)}</li>`).join("")}
-              </ul>
-            </div>
-            <div class="card">
-              <h4 style="margin-bottom:0.7rem;">Benzer Geçmiş İhaleler</h4>
-              <div style="display:flex;flex-direction:column;gap:0.65rem;">
-                ${(res.benzer_ihaleler || []).map((b) => `
-                  <div style="padding:0.65rem;border:1px solid var(--border);border-radius:12px;cursor:pointer;" class="js-sim" data-id="${this.esc(b.id)}">
-                    <div style="font-weight:600;font-size:0.86rem;">${this.esc(b.baslik)}</div>
-                    <div style="font-size:0.77rem;color:var(--muted);">${this.esc(b.kurum || "-")} (${this.esc(b.il || "-")}) · Benzerlik %${Math.round(b.skor * 100)}</div>
-                  </div>`).join("") || "<p style='color:var(--muted);font-size:0.85rem;'>Benzer kayıt bulunamadı.</p>"}
-              </div>
-            </div>
-          </div>
-        `;
-        out.querySelectorAll(".js-sim").forEach((el) => {
-          el.addEventListener("click", () => this.openTenderDrawer(el.dataset.id));
-        });
+        this.renderSpecResult(res, out);
       } catch (err) {
         out.innerHTML = `<div class="card" style="color:var(--err);">Analiz hatası: ${this.esc(err.message)}</div>`;
       }
     };
 
+    const analyzeTenderById = async (ihaleId) => {
+      out.innerHTML = `<div class="card">İhale metni doğrudan analiz ediliyor…</div>`;
+      try {
+        const res = await this.api(`/sartname/analiz-ihale/${encodeURIComponent(ihaleId)}`, { method: "POST" });
+        this.renderSpecResult(res, out);
+      } catch (err) {
+        out.innerHTML = `<div class="card" style="color:var(--err);">Analiz hatası: ${this.esc(err.message)}</div>`;
+      }
+    };
+
+    const searchTendersForSpec = async () => {
+      const q = document.getElementById("spec-tender-q").value.trim();
+      const hits = document.getElementById("spec-tender-hits");
+      hits.innerHTML = `<div style="font-size:0.82rem;color:var(--muted);">Aranıyor…</div>`;
+      try {
+        const qs = new URLSearchParams({ limit: "8", sadece_aktif: "true" });
+        if (q) qs.set("q", q);
+        const res = await this.api(`/ihaleler?${qs.toString()}`);
+        if (!res.kayitlar.length) {
+          hits.innerHTML = `<div style="font-size:0.82rem;color:var(--muted);">Eşleşen aktif ihale bulunamadı.</div>`;
+          return;
+        }
+        hits.innerHTML = res.kayitlar.map((r) => `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.7rem;padding:0.6rem 0.8rem;border:1px solid var(--border);border-radius:12px;">
+            <div style="min-width:0;">
+              <div style="font-weight:600;font-size:0.86rem;">${this.esc(r.baslik)}</div>
+              <div style="font-size:0.76rem;color:var(--muted);">${this.esc(r.kurum || "-")} · ${this.esc(r.il || "-")} · İKN: ${this.esc(r.ikn || "-")}</div>
+            </div>
+            <button class="btn btn-primary btn-sm js-pick-tender" data-id="${this.esc(r.id)}">⚡ Analiz Et</button>
+          </div>`).join("");
+        hits.querySelectorAll(".js-pick-tender").forEach((btn) => {
+          btn.addEventListener("click", () => analyzeTenderById(btn.dataset.id));
+        });
+      } catch (err) {
+        hits.innerHTML = `<div style="color:var(--err);font-size:0.82rem;">${this.esc(err.message)}</div>`;
+      }
+    };
+
+    const drop = document.getElementById("spec-drop");
+    const inp = document.getElementById("spec-file");
     document.getElementById("spec-pick").addEventListener("click", (e) => { e.stopPropagation(); inp.click(); });
     drop.addEventListener("click", () => inp.click());
-    inp.addEventListener("change", () => analyze(inp.files[0]));
+    inp.addEventListener("change", () => analyzeFile(inp.files[0]));
     drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("dragover"); });
     drop.addEventListener("dragleave", () => drop.classList.remove("dragover"));
     drop.addEventListener("drop", (e) => {
       e.preventDefault();
       drop.classList.remove("dragover");
-      analyze(e.dataTransfer.files[0]);
+      analyzeFile(e.dataTransfer.files[0]);
     });
+
+    document.getElementById("spec-tender-search").addEventListener("click", searchTendersForSpec);
+    document.getElementById("spec-tender-q").addEventListener("keydown", (e) => { if (e.key === "Enter") searchTendersForSpec(); });
+
+    document.getElementById("spec-analyze-text").addEventListener("click", async () => {
+      const metin = document.getElementById("spec-raw-text").value.trim();
+      if (metin.length < 20) { this.toast("Lütfen en az 20 karakterlik metin girin.", true); return; }
+      out.innerHTML = `<div class="card">Metin analiz ediliyor…</div>`;
+      try {
+        const res = await this.api("/sartname/analiz-metin", { method: "POST", json: { metin, baslik: "Yapıştırılan Şartname" } });
+        this.renderSpecResult(res, out);
+      } catch (err) {
+        out.innerHTML = `<div class="card" style="color:var(--err);">Analiz hatası: ${this.esc(err.message)}</div>`;
+      }
+    });
+
+    document.getElementById("spec-analyze-url").addEventListener("click", async () => {
+      const url = document.getElementById("spec-url-input").value.trim();
+      if (!url.startsWith("http")) { this.toast("Geçerli bir http/https linki girin.", true); return; }
+      out.innerHTML = `<div class="card">Bağlantı indiriliyor ve analiz ediliyor…</div>`;
+      try {
+        const res = await this.api("/sartname/analiz-url", { method: "POST", json: { url, ocr: true } });
+        this.renderSpecResult(res, out);
+      } catch (err) {
+        out.innerHTML = `<div class="card" style="color:var(--err);">Analiz hatası: ${this.esc(err.message)}</div>`;
+      }
+    });
+
+    document.getElementById("btn-demo-spec").addEventListener("click", async () => {
+      try {
+        const demo = await this.api("/sartname/ornek");
+        switchMode("text");
+        document.getElementById("spec-raw-text").value = demo.metin;
+        out.innerHTML = `<div class="card">Örnek şartname analiz ediliyor…</div>`;
+        const res = await this.api("/sartname/analiz-metin", { method: "POST", json: { metin: demo.metin, baslik: demo.dosya_adi } });
+        this.renderSpecResult(res, out);
+      } catch (err) {
+        this.toast(err.message, true);
+      }
+    });
+
+    if (this.pendingSpecTenderId) {
+      const tid = this.pendingSpecTenderId;
+      this.pendingSpecTenderId = null;
+      switchMode("tender");
+      analyzeTenderById(tid);
+      searchTendersForSpec();
+    } else {
+      searchTendersForSpec();
+    }
   }
 
   /* ---------------- 6. RİSK & ANOMALİ ---------------- */
@@ -1495,9 +1703,26 @@ class IhaleApp {
           </div>
           <div style="display:flex;gap:0.55rem;margin-top:0.8rem;flex-wrap:wrap;">
             ${this.company ? `<button class="btn btn-primary btn-sm" id="dr-track">📌 Takibe Al</button>` : ""}
-            <a class="btn btn-soft btn-sm" href="/ihaleler/${encodeURIComponent(d.id)}/takvim.ics" download>📅 .ics İndir</a>
+            <button class="btn btn-soft btn-sm" id="dr-analyze">⚡ Analiz Et'e Aktar</button>
+            <a class="btn btn-sm" href="/ihaleler/${encodeURIComponent(d.id)}/takvim.ics" download>📅 .ics İndir</a>
             <a class="btn btn-sm" href="${this.esc(d.url)}" target="_blank">ilan.gov.tr'de Aç ↗</a>
           </div>
+        </div>
+        <div class="card" style="background:var(--bg-subtle);">
+          <h4 style="font-size:0.88rem;margin-bottom:0.45rem;">📁 Şartname &amp; PDF Kolaylıkları</h4>
+          <p style="font-size:0.79rem;color:var(--muted);margin-bottom:0.65rem;">
+            <code>ilan.gov.tr</code>'de PDF şartname bulunmaz; tam teknik/idari şartname PDF'i için İKN'yi kopyalayıp EKAP'tan indirebilir veya indirme yapmadan ilan metnini tek tıkla analiz edebilirsiniz.
+          </p>
+          <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+            ${d.ikn ? `<button class="btn btn-soft btn-sm" id="dr-copy-ikn">📋 İKN Kopyala (${this.esc(d.ikn)})</button>` : ""}
+            <a class="btn btn-sm" href="${this.esc(d.ekap_arama_url || "https://ekap.kik.gov.tr/EKAP/Ortak/IhaleArama/index.html")}" target="_blank">🏛️ EKAP'ta PDF Ara ↗</a>
+            <a class="btn btn-sm" href="/ihaleler/${encodeURIComponent(d.id)}/metin-indir" download>⬇️ İlan Metni (.txt)</a>
+          </div>
+          ${(d.dosya_linkleri || []).length ? `
+            <div style="margin-top:0.6rem;display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;font-size:0.78rem;">
+              <span style="color:var(--muted);">İlan ekleri:</span>
+              ${d.dosya_linkleri.map((f) => `<a class="pill pill-accent" href="${this.esc(f.url)}" target="_blank">📎 ${this.esc(f.ad)} ↗</a>`).join("")}
+            </div>` : ""}
         </div>
         ${d.uygunluk ? this.renderEligibilityBlock(d.uygunluk) : ""}
         ${pr ? `
@@ -1534,6 +1759,10 @@ class IhaleApp {
       `;
       const trBtn = document.getElementById("dr-track");
       if (trBtn) trBtn.addEventListener("click", () => this.quickTrack(d.id));
+      const anBtn = document.getElementById("dr-analyze");
+      if (anBtn) anBtn.addEventListener("click", () => this.openSpecForTender(d.id));
+      const iknBtn = document.getElementById("dr-copy-ikn");
+      if (iknBtn) iknBtn.addEventListener("click", () => this.copyText(d.ikn, "İKN kopyalandı"));
       body.querySelectorAll(".js-dr-sim").forEach((el) => {
         el.addEventListener("click", () => this.openTenderDrawer(el.dataset.id));
       });

@@ -486,3 +486,49 @@ def test_calendar_ics_deadline_digest_and_compare(tmp_db, monkeypatch):
     assert cmp_body["ihaleler"][0]["uygunluk"] is not None
     assert cmp_body["ihaleler"][0]["id"] == "cmp_1" and cmp_body["ihaleler"][1]["id"] == "cmp_2"
 
+
+def test_direct_sartname_shortcuts_and_ekap_links(tmp_db):
+    from fastapi.testclient import TestClient
+    from api.main import app
+    from ihalebot import db
+    from ihalebot.collector.parser import parse_ad
+
+    rec = parse_ad(FIX[0]["ad"], FIX[0]["detail"])
+    rec["id"] = "dir_1"
+    rec["dosyalar"] = [{"fileLink": "IlanEki/2026/12/01/ILN1/", "displayName": "sartname.pdf"}]
+    with db.connect() as conn:
+        db.upsert_ihaleler(conn, [rec])
+
+    client = TestClient(app)
+
+    # 1) İhale detayında EKAP arama linki ve normalize edilmiş dosya linkleri olmalı
+    det = client.get("/ihaleler/dir_1")
+    assert det.status_code == 200
+    det_json = det.json()
+    assert "ekap.kik.gov.tr" in det_json["ekap_arama_url"]
+    assert det_json["dosya_linkleri"][0]["ad"] == "sartname.pdf"
+    assert det_json["dosya_linkleri"][0]["url"].startswith("https://www.ilan.gov.tr/")
+
+    # 2) İlan metni .txt indirme
+    dl = client.get("/ihaleler/dir_1/metin-indir")
+    assert dl.status_code == 200 and "text/plain" in dl.headers["content-type"]
+    assert "İKN:" in dl.text
+
+    # 3) Sistemdeki ihaleden tek tıkla doğrudan şartname analizi
+    r_ih = client.post("/sartname/analiz-ihale/dir_1")
+    assert r_ih.status_code == 200
+    body = r_ih.json()
+    assert body["gereksinimler"]["is_deneyim_orani"] == 30
+    assert body["ihale"]["id"] == "dir_1" and body["metin_yontemi"] == "ilan_veritabani"
+
+    # 4) Örnek şartname + doğrudan metin analizi
+    r_demo = client.get("/sartname/ornek")
+    assert r_demo.status_code == 200 and len(r_demo.json()["metin"]) > 50
+    r_txt = client.post("/sartname/analiz-metin", json={"metin": r_demo.json()["metin"], "baslik": "Demo"})
+    assert r_txt.status_code == 200 and r_txt.json()["metin_yontemi"] == "dogrudan_metin"
+
+    # 5) URL analizinde SSRF (localhost) engellenmeli
+    r_ssrf = client.post("/sartname/analiz-url", json={"url": "http://127.0.0.1:8000/saglik"})
+    assert r_ssrf.status_code == 400
+
+

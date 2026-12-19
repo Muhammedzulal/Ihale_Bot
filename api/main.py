@@ -26,7 +26,9 @@ from ihalebot.schemas import (
     RegisterRequest,
     RuleCreateRequest,
     RuleUpdateRequest,
+    TextAnalyzeRequest,
     TrackingRequest,
+    UrlAnalyzeRequest,
 )
 from ihalebot.services.matcher import BELGE_SECENEKLERI, EligibilityMatcher
 
@@ -455,6 +457,84 @@ def ihale_takvim_ics(ihale_id: str):
     )
 
 
+EKAP_ARAMA_URL = "https://ekap.kik.gov.tr/EKAP/Ortak/IhaleArama/index.html"
+
+
+def _normalize_dosyalar(raw) -> list[dict]:
+    """ilan.gov.tr dosyalar alanını tıklanabilir [{ad, url}] listesine dönüştürür."""
+    out: list[dict] = []
+    if not raw or not isinstance(raw, list):
+        return out
+    for item in raw:
+        if isinstance(item, str) and item.strip():
+            s = item.strip()
+            url = s if s.startswith("http") else f"{config.ILAN_BASE_URL}/{s.lstrip('/')}"
+            ad = Path(s.split("?")[0]).name or "İlan Eki"
+            out.append({"ad": ad, "url": url})
+        elif isinstance(item, dict):
+            link = (item.get("fileLink") or item.get("url") or "").strip()
+            name = (item.get("displayName") or item.get("name") or "").strip()
+            if not link and not name:
+                continue
+            if link.startswith("http"):
+                url = link if (not name or link.endswith(name)) else f"{link.rstrip('/')}/{name}"
+            else:
+                path_part = f"{link.rstrip('/')}/{name}" if (link and name and not link.endswith(name)) else (link or name)
+                url = f"{config.ILAN_BASE_URL}/{path_part.lstrip('/')}"
+            out.append({"ad": name or Path(url).name or "İlan Eki", "url": url})
+    return out
+
+
+def _is_safe_public_url(url: str) -> bool:
+    """SSRF koruması: yalnızca kamuya açık http(s) adreslerine izin verir."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower()
+    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0") or host.endswith(".local"):
+        return False
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False
+    for info in infos:
+        ip_str = info[4][0]
+        try:
+            ip = ipaddress.ip_address(ip_str)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved:
+                return False
+        except ValueError:
+            return False
+    return True
+
+
+@app.get("/ihaleler/{ihale_id}/metin-indir", tags=["ihaleler"])
+def ihale_metin_indir(ihale_id: str):
+    """İhalenin tam ilan metnini .txt dosyası olarak indirir."""
+    with db.connect() as conn:
+        rec = db.get_ihale(conn, ihale_id)
+    if not rec:
+        raise HTTPException(404, "İhale bulunamadı")
+    header = (
+        f"BAŞLIK: {rec.get('baslik') or ''}\n"
+        f"KURUM: {rec.get('kurum') or '-'}\n"
+        f"İL: {rec.get('il') or '-'}  |  İKN: {rec.get('ikn') or '-'}  |  İHALE TARİHİ: {rec.get('ihale_tarihi') or '-'}\n"
+        f"KAYNAK: {rec.get('url') or ''}\n"
+        + "=" * 72 + "\n\n"
+    )
+    body = header + (rec.get("metin") or rec.get("konu") or "")
+    safe_name = (rec.get("ikn") or rec["id"]).replace("/", "_").replace(" ", "_")
+    return Response(
+        content=body,
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="ihale_{safe_name}.txt"'},
+    )
+
+
 @app.get("/ihaleler/{ihale_id}", tags=["ihaleler"])
 def ihale_detay(
     ihale_id: str,
@@ -472,6 +552,8 @@ def ihale_detay(
     from ihalebot.analysis.requirements import summary_lines
     rec["gereksinim_ozeti"] = summary_lines(rec.get("gereksinimler") or {})
     rec["anomali_geri_bildirim"] = fb
+    rec["ekap_arama_url"] = EKAP_ARAMA_URL
+    rec["dosya_linkleri"] = _normalize_dosyalar(rec.get("dosyalar"))
     if company:
         rec["uygunluk"] = _MATCHER.evaluate(company, rec).to_dict()
     if piyasa and rec.get("il"):
@@ -567,6 +649,148 @@ async def sartname_analiz(
             "gereksinimler": res.get("gereksinimler") or {},
         }
         res["uygunluk"] = _MATCHER.evaluate(company, fake_tender).to_dict()
+    res["metin_uzunlugu"] = len(text)
+    res["metin_yontemi"] = info["yontem"]
+    res["ocr_kullanildi"] = info["ocr_kullanildi"]
+    res["metin_onizleme"] = text[:1500]
+    return res
+
+
+@app.get("/sartname/ornek", tags=["analiz"])
+def sartname_ornek():
+    """Tek tıkla deneme için hazır örnek şartname metnini döndürür."""
+    demo_path = config.DATA_DIR / "ornek" / "ornek_sartname_demo.txt"
+    if not demo_path.exists():
+        raise HTTPException(404, "Örnek şartname dosyası bulunamadı")
+    return {
+        "dosya_adi": demo_path.name,
+        "metin": demo_path.read_text(encoding="utf-8"),
+    }
+
+
+@app.post("/sartname/analiz-metin", tags=["analiz"])
+def sartname_analiz_metin(
+    body: TextAnalyzeRequest,
+    company: Optional[dict] = Depends(get_optional_company),
+):
+    """Yapıştırılan ham şartname/ilan metnini doğrudan analiz eder."""
+    from ihalebot.analysis import analyze_text
+    text = body.metin.strip()
+    res = analyze_text(text)
+    if company:
+        fake_tender = {
+            "id": "metin",
+            "baslik": body.baslik,
+            "konu": text[:2000],
+            "tahmini_kategori": res.get("tahmini_kategori"),
+            "gereksinimler": res.get("gereksinimler") or {},
+        }
+        res["uygunluk"] = _MATCHER.evaluate(company, fake_tender).to_dict()
+    res["kaynak_baslik"] = body.baslik
+    res["metin_uzunlugu"] = len(text)
+    res["metin_yontemi"] = "dogrudan_metin"
+    res["ocr_kullanildi"] = False
+    res["metin_onizleme"] = text[:1500]
+    return res
+
+
+@app.post("/sartname/analiz-ihale/{ihale_id}", tags=["analiz"])
+def sartname_analiz_ihale(
+    ihale_id: str,
+    company: Optional[dict] = Depends(get_optional_company),
+):
+    """Sistemdeki herhangi bir ilanın metnini indirme/yükleme yapmadan tek tıkla analiz eder."""
+    from ihalebot.analysis import analyze_text
+    with db.connect() as conn:
+        rec = db.get_ihale(conn, ihale_id)
+    if not rec:
+        raise HTTPException(404, "İhale bulunamadı")
+    text = (rec.get("metin") or rec.get("konu") or rec.get("baslik") or "").strip()
+    if not text:
+        raise HTTPException(422, "Bu ihale kaydında analiz edilecek metin bulunamadı")
+    res = analyze_text(text)
+    if company:
+        eval_rec = {**rec, "gereksinimler": res.get("gereksinimler") or rec.get("gereksinimler") or {}}
+        res["uygunluk"] = _MATCHER.evaluate(company, eval_rec).to_dict()
+    res["ihale"] = {
+        "id": rec["id"],
+        "baslik": rec.get("baslik"),
+        "kurum": rec.get("kurum"),
+        "il": rec.get("il"),
+        "ikn": rec.get("ikn"),
+        "ihale_tarihi": rec.get("ihale_tarihi"),
+        "url": rec.get("url"),
+        "ekap_arama_url": EKAP_ARAMA_URL,
+        "dosya_linkleri": _normalize_dosyalar(rec.get("dosyalar")),
+    }
+    res["kaynak_baslik"] = rec.get("baslik") or ihale_id
+    res["metin_uzunlugu"] = len(text)
+    res["metin_yontemi"] = "ilan_veritabani"
+    res["ocr_kullanildi"] = False
+    res["metin_onizleme"] = text[:1500]
+    return res
+
+
+@app.post("/sartname/analiz-url", tags=["analiz"])
+def sartname_analiz_url(
+    body: UrlAnalyzeRequest,
+    company: Optional[dict] = Depends(get_optional_company),
+):
+    """Kamuya açık bir PDF/DOCX/TXT/HTML bağlantısını indirip doğrudan analiz eder."""
+    from urllib.parse import urlparse
+    import requests as req_lib
+    from ihalebot.analysis import analyze_text
+    from ihalebot.collector.documents import extract_text_with_info
+
+    url = body.url.strip()
+    if not _is_safe_public_url(url):
+        raise HTTPException(400, "Yalnızca kamuya açık geçerli http/https dosya bağlantıları desteklenir")
+    try:
+        r = req_lib.get(url, timeout=20, stream=True, headers={"User-Agent": "IhaleBot/2.1"})
+        r.raise_for_status()
+        chunks, total = [], 0
+        max_bytes = 15 * 1024 * 1024  # 15 MB
+        for chunk in r.iter_content(chunk_size=65536):
+            total += len(chunk)
+            if total > max_bytes:
+                raise HTTPException(413, "Dosya boyutu 15 MB sınırını aşıyor")
+            chunks.append(chunk)
+        data = b"".join(chunks)
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, f"Dosya indirilemedi: {e}") from e
+
+    fname = Path(urlparse(url).path).name or "dokuman.pdf"
+    if "." not in fname:
+        ctype = (r.headers.get("content-type") or "").lower()
+        if "pdf" in ctype:
+            fname += ".pdf"
+        elif "wordprocessingml" in ctype or "docx" in ctype:
+            fname += ".docx"
+        elif "html" in ctype:
+            fname += ".html"
+        else:
+            fname += ".txt"
+    try:
+        info = extract_text_with_info(data, fname, use_ocr=body.ocr)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    text = info["metin"]
+    if not text.strip():
+        raise HTTPException(422, f"Bağlantıdan metin çıkarılamadı ({info['uyari'] or 'taranmış PDF olabilir'})")
+    res = analyze_text(text)
+    if company:
+        fake_tender = {
+            "id": "url",
+            "baslik": fname,
+            "konu": text[:2000],
+            "tahmini_kategori": res.get("tahmini_kategori"),
+            "gereksinimler": res.get("gereksinimler") or {},
+        }
+        res["uygunluk"] = _MATCHER.evaluate(company, fake_tender).to_dict()
+    res["kaynak_baslik"] = fname
+    res["kaynak_url"] = url
     res["metin_uzunlugu"] = len(text)
     res["metin_yontemi"] = info["yontem"]
     res["ocr_kullanildi"] = info["ocr_kullanildi"]
