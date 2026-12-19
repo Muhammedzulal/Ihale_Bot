@@ -278,6 +278,7 @@ class IhaleApp {
       tenders: ["Tüm İhaleler", "Türkçe akıllı arama, çoklu filtreler ve anlık detay çekmecesi"],
       kanban: ["İhale Takip Panosu", "Teklif hazırlık sürecinizi aşamalar halinde yönetin"],
       spec: ["Şartname Analizi", "PDF, DOCX veya TXT şartnamenizi sürükleyip bırakın — anında uygunluk karnesi alın"],
+      compare: ["İhale Kıyaslama", "İki veya üç ihale ilanını yeterlik şartları, zorluk, uygunluk ve gerçek EKAP kırım referansıyla yan yana karşılaştırın"],
       anomalies: ["Risk & Anomali İzleme", "IsolationForest + kural tabanlı olağandışı ihale sinyalleri ve geri bildirim"],
       market: ["EKAP Piyasa İstihbaratı (İhaleGlobal)", "Canlı EKAP tenzilat (kırım) oranları, rekabet endeksi, il/sektör hacmi ve Top-10 kurum/yükleniciler (CC BY 4.0)"],
       price: ["Fiyat & Kırım Prototipi", "EKAP sonuç verileriyle beklenen kırım oranı ve sözleşme bedeli tahmini"],
@@ -293,6 +294,7 @@ class IhaleApp {
       tenders: () => this.renderTenders(),
       kanban: () => this.renderKanban(),
       spec: () => this.renderSpec(),
+      compare: () => this.renderCompare(),
       anomalies: () => this.renderAnomalies(),
       market: () => this.renderMarket(),
       price: () => this.renderPrice(),
@@ -713,6 +715,12 @@ class IhaleApp {
       ];
 
       root.innerHTML = `
+        <div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;margin-bottom:1rem;">
+          <div style="font-size:0.85rem;color:var(--text-secondary);">
+            Toplam <b>${items.length}</b> takip edilen ihale · Son teklif tarihine 3 gün kala otomatik Telegram hatırlatması gönderilir.
+          </div>
+          <button class="btn btn-soft btn-sm" id="btn-export-ics" ${items.length ? "" : "disabled"}>📅 Takvime Aktar (.ics)</button>
+        </div>
         <div class="kanban-grid">
           ${cols.map((col) => {
             const list = items.filter(col.filter);
@@ -749,6 +757,26 @@ class IhaleApp {
           }).join("")}
         </div>
       `;
+
+      const icsBtn = document.getElementById("btn-export-ics");
+      if (icsBtn) {
+        icsBtn.addEventListener("click", async () => {
+          try {
+            const resp = await fetch("/sirket/takip/takvim.ics", { headers: { Authorization: `Bearer ${this.token}` } });
+            if (!resp.ok) throw new Error("Takvim dosyası üretilemedi");
+            const blob = await resp.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = "ihalebot_takip.ics";
+            a.click();
+            URL.revokeObjectURL(url);
+            this.toast("Takvim dosyası (.ics) indirildi!");
+          } catch (err) {
+            this.toast(err.message, true);
+          }
+        });
+      }
 
       root.querySelectorAll(".js-open-detail").forEach((el) => {
         el.addEventListener("click", () => this.openTenderDrawer(el.dataset.id));
@@ -977,17 +1005,102 @@ class IhaleApp {
               teklif_sayisi: Number(document.getElementById("p-tek").value),
             },
           });
+          const ref = pred.ekap_il_referans;
           document.getElementById("price-out").innerHTML = `
-            <div class="kpi-grid" style="margin-bottom:0;">
+            <div class="kpi-grid" style="margin-bottom:${ref ? "0.75rem" : "0"};">
               <div class="kpi-card"><div class="label">Tahmini Kırım</div><div class="value">%${pred.tahmini_kirim_orani.toFixed(2)}</div></div>
               <div class="kpi-card"><div class="label">Tahmini Sözleşme</div><div class="value" style="font-size:1.3rem;">${this.fmtTL(pred.tahmini_sozlesme_bedeli)}</div></div>
               <div class="kpi-card"><div class="label">Beklenen Tasarruf</div><div class="value" style="font-size:1.3rem;">${this.fmtTL(pred.tahmini_tasarruf)}</div></div>
               <div class="kpi-card"><div class="label">Aşırı Düşük Riski</div><div class="value" style="font-size:1.1rem;">${pred.asiri_dusuk_risk ? "⚠️ Yüksek" : "✅ Normal"}</div></div>
-            </div>`;
+            </div>
+            ${ref ? `<div style="padding:0.7rem 0.9rem;border-radius:12px;background:var(--bg-subtle);font-size:0.83rem;color:var(--text-secondary);">
+              📊 <b>Canlı EKAP İl Referansı (${this.esc(ref.il)} · ${ref.yil}):</b> Gerçek ortalama kırım <b>%${Number(ref.tenzilat_ort ?? 0).toFixed(1)}</b> ·
+              Tek teklif oranı <b>%${Number(ref.tek_teklif_pct ?? 0).toFixed(1)}</b> (${this.fmtNum(ref.ihale_sayisi)} EKAP ihalesi — ${this.esc(ref.kaynak || "")})
+            </div>` : ""}`;
         } catch (err) {
           this.toast(err.message, true);
         }
       });
+    } catch (err) {
+      root.innerHTML = `<div class="card">Hata: ${this.esc(err.message)}</div>`;
+    }
+  }
+
+  /* ---------------- 5b. İHALE KIYASLAMA ---------------- */
+  async renderCompare() {
+    const root = document.getElementById("view-root");
+    root.innerHTML = `<div class="card">İhaleler yükleniyor…</div>`;
+    try {
+      const res = await this.api("/ihaleler?sadece_aktif=true&limit=80");
+      const rows = res.kayitlar || [];
+      if (rows.length < 2) {
+        root.innerHTML = `<div class="card">Kıyaslama için en az 2 aktif ihale gereklidir.</div>`;
+        return;
+      }
+      const opts = rows.map((r) => `<option value="${this.esc(r.id)}">${this.esc((r.baslik || "").slice(0, 72))} (${this.esc(r.il || "-")})</option>`).join("");
+      root.innerHTML = `
+        <section class="card" style="margin-bottom:1rem;">
+          <h4 style="margin-bottom:0.85rem;">⚖️ Yan Yana Kıyaslanacak İhaleleri Seçin</h4>
+          <div class="grid-3">
+            <div class="field"><label>1. İhale</label><select class="select" id="cmp-1">${opts}</select></div>
+            <div class="field"><label>2. İhale</label><select class="select" id="cmp-2">${opts}</select></div>
+            <div class="field"><label>3. İhale (opsiyonel)</label><select class="select" id="cmp-3"><option value="">— Seçilmedi —</option>${opts}</select></div>
+          </div>
+          <div style="margin-top:0.85rem;">
+            <button class="btn btn-primary" id="cmp-go">⚖️ Kıyasla</button>
+          </div>
+        </section>
+        <div id="cmp-out"></div>
+      `;
+      document.getElementById("cmp-2").selectedIndex = Math.min(1, rows.length - 1);
+
+      const runCmp = async () => {
+        const ids = [document.getElementById("cmp-1").value, document.getElementById("cmp-2").value, document.getElementById("cmp-3").value].filter(Boolean);
+        const uniq = [...new Set(ids)];
+        if (uniq.length < 2) {
+          this.toast("En az 2 farklı ihale seçin.", true);
+          return;
+        }
+        const out = document.getElementById("cmp-out");
+        out.innerHTML = `<div class="card">Kıyaslanıyor…</div>`;
+        try {
+          const data = await this.api(`/ihaleler/karsilastir?ids=${encodeURIComponent(uniq.join(","))}&piyasa=true`);
+          const list = data.ihaleler || [];
+          const metrics = [
+            ["Kurum / İl", (x) => `${this.esc(x.kurum || "-")} (${this.esc(x.il || "-")})`],
+            ["Tür / Kategori", (x) => `${this.esc(x.ihale_turu || "-")} · ${this.esc(x.alt_kategori || "-")}`],
+            ["İhale Tarihi", (x) => `${this.esc(x.ihale_tarihi || "-")}${x.kalan_gun != null ? ` (${x.kalan_gun} gün)` : ""}`],
+            ["Katılım Zorluğu", (x) => `<b>${x.risk_skoru != null ? `${Math.round(x.risk_skoru)}/100` : "-"}</b> (${this.esc(x.risk_seviye || "-")})`],
+            ["Şirket Uygunluğu", (x) => x.uygunluk ? `<b>%${x.uygunluk.uygunluk_skoru}</b> (${this.esc(x.uygunluk.karar)})` : `<span style="color:var(--muted);">Giriş yapın</span>`],
+            ["İş Deneyimi %", (x) => x.is_deneyim_orani != null ? `<b>%${x.is_deneyim_orani}</b>` : "Belirtilmemiş"],
+            ["İstenen Belgeler", (x) => (x.belgeler || []).length ? this.esc(x.belgeler.slice(0, 5).join(", ")) : "Standart"],
+            ["Özel Şartlar", (x) => [x.numune ? "Numune" : "", x.sadece_yerli ? "Sadece Yerli" : "", x.kismi_teklif ? "Kısmi Teklif" : "", x.fiyat_disi_unsur ? "Fiyat Dışı Unsur" : "", x.mali_yeterlik ? "Mali Yeterlik" : ""].filter(Boolean).join(" · ") || "-"],
+            ["Anomali Sinyali", (x) => x.anomali_mi ? "⚠️ İşaretli" : "✅ Normal"],
+            ["EKAP İl Ort. Kırım", (x) => x.piyasa_referans ? `<b>%${Number(x.piyasa_referans.tenzilat_ort ?? 0).toFixed(1)}</b> (Tek teklif %${Number(x.piyasa_referans.tek_teklif_pct ?? 0).toFixed(1)})` : "-"],
+          ];
+          out.innerHTML = `
+            <div class="card" style="overflow-x:auto;">
+              <table class="data-table" style="width:100%;">
+                <thead>
+                  <tr>
+                    <th style="min-width:140px;">Kriter</th>
+                    ${list.map((x) => `<th style="min-width:220px;"><a href="#" class="js-cmp-open" data-id="${this.esc(x.id)}">${this.esc((x.baslik || "").slice(0, 68))}</a></th>`).join("")}
+                  </tr>
+                </thead>
+                <tbody>
+                  ${metrics.map(([label, fn]) => `<tr><td><b>${label}</b></td>${list.map((x) => `<td>${fn(x)}</td>`).join("")}</tr>`).join("")}
+                </tbody>
+              </table>
+            </div>`;
+          out.querySelectorAll(".js-cmp-open").forEach((a) => {
+            a.addEventListener("click", (e) => { e.preventDefault(); this.openTenderDrawer(a.dataset.id); });
+          });
+        } catch (err) {
+          out.innerHTML = `<div class="card">Hata: ${this.esc(err.message)}</div>`;
+        }
+      };
+      document.getElementById("cmp-go").addEventListener("click", runCmp);
+      runCmp();
     } catch (err) {
       root.innerHTML = `<div class="card">Hata: ${this.esc(err.message)}</div>`;
     }
@@ -1204,11 +1317,13 @@ class IhaleApp {
 
         <section style="display:flex;flex-direction:column;gap:1rem;">
           <div class="card">
-            <h4 style="margin-bottom:0.75rem;">🔔 Bildirim Kanalları Testi</h4>
+            <h4 style="margin-bottom:0.75rem;">🔔 Bildirim Kanalları &amp; Günlük Özet</h4>
             <div style="display:flex;gap:0.55rem;flex-wrap:wrap;">
               <button class="btn btn-primary btn-sm" id="btn-test-tg">📨 Telegram Test</button>
               <button class="btn btn-sm" id="btn-test-mail">✉️ E-posta Test</button>
               <button class="btn btn-soft btn-sm" id="btn-bot-check">🔍 Bot &amp; Chat ID Bul</button>
+              <button class="btn btn-soft btn-sm" id="btn-digest-prev">🗞️ Günlük Özet Önizle</button>
+              <button class="btn btn-sm" id="btn-digest-send">📤 Özeti Telegram'a Gönder</button>
             </div>
             <div id="bot-check-out" style="margin-top:0.7rem;font-size:0.82rem;color:var(--text-secondary);"></div>
           </div>
@@ -1327,6 +1442,19 @@ class IhaleApp {
           `✅ Bot: <b>@${this.esc(info.bot_kullanici_adi)}</b> · Sohbetler: ${list || "Henüz /start atılmamış"}`;
       } catch (err) { this.toast(err.message, true); }
     });
+    document.getElementById("btn-digest-prev").addEventListener("click", async () => {
+      try {
+        const dig = await this.api("/sirket/gunluk-ozet?min_uygunluk=60&limit=6");
+        document.getElementById("bot-check-out").innerHTML =
+          `<pre style="white-space:pre-wrap;background:var(--bg-subtle);padding:0.75rem;border-radius:10px;font-size:0.78rem;">${this.esc(dig.mesaj)}</pre>`;
+      } catch (err) { this.toast(err.message, true); }
+    });
+    document.getElementById("btn-digest-send").addEventListener("click", async () => {
+      try {
+        const res = await this.api("/sirket/gunluk-ozet/gonder?kanal=telegram&min_uygunluk=60&limit=6", { method: "POST" });
+        this.toast(`Günlük özet gönderildi (${res.gonderilen} mesaj).`);
+      } catch (err) { this.toast(err.message, true); }
+    });
   }
 
   /* ---------------- Detay Çekmecesi & Takip ---------------- */
@@ -1367,6 +1495,7 @@ class IhaleApp {
           </div>
           <div style="display:flex;gap:0.55rem;margin-top:0.8rem;flex-wrap:wrap;">
             ${this.company ? `<button class="btn btn-primary btn-sm" id="dr-track">📌 Takibe Al</button>` : ""}
+            <a class="btn btn-soft btn-sm" href="/ihaleler/${encodeURIComponent(d.id)}/takvim.ics" download>📅 .ics İndir</a>
             <a class="btn btn-sm" href="${this.esc(d.url)}" target="_blank">ilan.gov.tr'de Aç ↗</a>
           </div>
         </div>

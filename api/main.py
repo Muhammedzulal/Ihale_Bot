@@ -13,7 +13,7 @@ from typing import Optional
 
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -280,6 +280,48 @@ def sirket_takip_sil(ihale_id: str, company: dict = Depends(get_current_company)
     return {"durum": "silindi", "ihale_id": ihale_id}
 
 
+@app.get("/sirket/takip/takvim.ics", tags=["sirket"])
+def sirket_takip_takvim(company: dict = Depends(get_current_company)):
+    """Şirketin takip panosundaki ihaleleri Google Calendar / Outlook uyumlu .ics dosyası olarak indirir."""
+    from ihalebot.services.calendar_ics import tenders_to_ics
+    with db.connect() as conn:
+        items = db.TrackingRepository(conn).list_for_company(company["id"])
+    ics_text = tenders_to_ics(items, calendar_name=f"İhale Bot — {company['ad']}")
+    return Response(
+        content=ics_text,
+        media_type="text/calendar; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="ihalebot_takip.ics"'},
+    )
+
+
+@app.get("/sirket/gunluk-ozet", tags=["sirket"])
+def sirket_gunluk_ozet(
+    min_uygunluk: int = Query(65, ge=0, le=100),
+    limit: int = Query(8, ge=1, le=20),
+    company: dict = Depends(get_current_company),
+):
+    """Şirket için günün en uygun aktif ihalelerinden oluşan özet (daily digest) önizlemesi."""
+    from ihalebot.notify import build_daily_digest
+    res = build_daily_digest(company, min_uygunluk=min_uygunluk, limit=limit)
+    res.pop("mesaj_html", None)
+    return res
+
+
+@app.post("/sirket/gunluk-ozet/gonder", tags=["sirket"])
+def sirket_gunluk_ozet_gonder(
+    kanal: str = Query("telegram", pattern="^(telegram|email)$"),
+    min_uygunluk: int = Query(65, ge=0, le=100),
+    limit: int = Query(8, ge=1, le=20),
+    company: dict = Depends(get_current_company),
+):
+    """Şirketin günlük uygun ihale özetini Telegram veya e-posta ile anında gönderir."""
+    from ihalebot.notify import send_daily_digest
+    try:
+        return send_daily_digest(company_id=company["id"], min_uygunluk=min_uygunluk, limit=limit, kanal=kanal)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, str(e)) from e
+
+
 @app.get("/sirket/kurallar", tags=["sirket"])
 def sirket_kurallar_liste(company: dict = Depends(get_current_company)):
     with db.connect() as conn:
@@ -330,6 +372,87 @@ def ihaleler(
         total, rows = db.search(conn, q, il, tur, kategori, baslangic, bitis, min_risk, sadece_anomali,
                                 sadece_aktif, limit, offset)
     return {"toplam": total, "limit": limit, "offset": offset, "kayitlar": rows}
+
+
+@app.get("/ihaleler/karsilastir", tags=["ihaleler"])
+def ihale_karsilastir(
+    ids: str = Query(..., description="Virgülle ayrılmış 2–4 ihale ID (ör. id1,id2)"),
+    piyasa: bool = Query(False, description="İhaleGlobal EKAP il referansı ekle"),
+    company: Optional[dict] = Depends(get_optional_company),
+):
+    """Seçilen 2–4 ihaleyi yeterlik şartları, risk, uygunluk ve EKAP il referansıyla yan yana kıyaslar."""
+    from ihalebot.analysis.requirements import summary_lines
+    id_list = [x.strip() for x in ids.split(",") if x.strip()]
+    if len(id_list) < 2 or len(id_list) > 4:
+        raise HTTPException(400, "Kıyaslama için en az 2, en fazla 4 ihale ID girilmelidir.")
+
+    ig = None
+    if piyasa:
+        from ihalebot.collector.ihaleglobal_api import ihaleglobal_client
+        ig = ihaleglobal_client
+
+    items = []
+    with db.connect() as conn:
+        for iid in id_list:
+            rec = db.get_ihale(conn, iid)
+            if not rec:
+                raise HTTPException(404, f"İhale bulunamadı: {iid}")
+            req = rec.get("gereksinimler") or {}
+            belge_adlari = [b.get("ad") or b.get("kod") for b in (req.get("belgeler") or [])]
+            kalan_gun = None
+            if rec.get("ihale_tarihi"):
+                try:
+                    dt = datetime.strptime(str(rec["ihale_tarihi"])[:16], "%Y-%m-%d %H:%M")
+                    kalan_gun = (dt.date() - datetime.now().date()).days
+                except ValueError:
+                    pass
+            entry = {
+                "id": rec["id"],
+                "ikn": rec.get("ikn"),
+                "baslik": rec.get("baslik"),
+                "kurum": rec.get("kurum"),
+                "il": rec.get("il"),
+                "ihale_turu": rec.get("ihale_turu"),
+                "ihale_usulu": rec.get("ihale_usulu"),
+                "alt_kategori": rec.get("alt_kategori") or rec.get("tahmini_kategori"),
+                "yayin_tarihi": rec.get("yayin_tarihi"),
+                "ihale_tarihi": rec.get("ihale_tarihi"),
+                "kalan_gun": kalan_gun,
+                "url": rec.get("url"),
+                "risk_skoru": rec.get("risk_skoru"),
+                "risk_seviye": rec.get("risk_seviye"),
+                "anomali_mi": bool(rec.get("anomali_mi")),
+                "is_deneyim_orani": req.get("is_deneyim_orani"),
+                "belge_sayisi": len(belge_adlari),
+                "belgeler": belge_adlari,
+                "numune": bool(req.get("numune") or any(b.get("kod") == "numune" for b in (req.get("belgeler") or []))),
+                "sadece_yerli": bool(req.get("sadece_yerli")),
+                "kismi_teklif": bool(req.get("kismi_teklif_verilebilir")),
+                "fiyat_disi_unsur": bool(req.get("fiyat_disi_unsur")),
+                "mali_yeterlik": not req.get("mali_yeterlik_istenmiyor", True),
+                "muhammen_bedel": req.get("muhammen_bedel"),
+                "gereksinim_ozeti": summary_lines(req),
+                "uygunluk": _MATCHER.evaluate(company, rec).to_dict() if company else None,
+                "piyasa_referans": ig.get_province_benchmark(rec.get("il")) if (ig and rec.get("il")) else None,
+            }
+            items.append(entry)
+    return {"adet": len(items), "ihaleler": items}
+
+
+@app.get("/ihaleler/{ihale_id}/takvim.ics", tags=["ihaleler"])
+def ihale_takvim_ics(ihale_id: str):
+    """Tek bir ihale ilanını 3 gün ve 1 gün hatırlatmalı .ics takvim dosyası olarak indirir."""
+    from ihalebot.services.calendar_ics import tenders_to_ics
+    with db.connect() as conn:
+        rec = db.get_ihale(conn, ihale_id)
+    if not rec:
+        raise HTTPException(404, "İhale bulunamadı")
+    ics_text = tenders_to_ics([rec], calendar_name=f"İhale {rec.get('ikn') or rec['id']}")
+    return Response(
+        content=ics_text,
+        media_type="text/calendar; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="ihale_{ihale_id}.ics"'},
+    )
 
 
 @app.get("/ihaleler/{ihale_id}", tags=["ihaleler"])
@@ -514,19 +637,23 @@ async def fiyat_analiz_csv(dosya: UploadFile = File(..., description="EKAP sonu�
 
 
 @app.post("/fiyat/tahmin", tags=["fiyat-prototip"])
-def fiyat_tahmin(istek: FiyatTahminIstek):
+def fiyat_tahmin(istek: FiyatTahminIstek, piyasa: bool = Query(True, description="İhaleGlobal gerçek EKAP il referansını ekle")):
     """EKAP sonuç prototip modeliyle beklenen kırım oranı (%) ve sözleşme bedeli tahmini üretir."""
     from ihalebot.analysis.price import PriceModel, load_results_csv
     try:
         df = load_results_csv()
         model = PriceModel().fit(df)
-        return model.predict(
+        out = model.predict(
             ihale_turu=istek.ihale_turu,
             yaklasik_maliyet=istek.yaklasik_maliyet,
             alt_kategori=istek.alt_kategori,
             teklif_sayisi=istek.teklif_sayisi,
             il=istek.il,
         )
+        if piyasa and istek.il:
+            from ihalebot.collector.ihaleglobal_api import ihaleglobal_client
+            out["ekap_il_referans"] = ihaleglobal_client.get_province_benchmark(istek.il)
+        return out
     except (FileNotFoundError, ValueError) as e:
         raise HTTPException(400, str(e)) from e
 

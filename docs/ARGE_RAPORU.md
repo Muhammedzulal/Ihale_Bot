@@ -126,6 +126,10 @@ Firma bakış açısıyla 0–100 arası açıklanabilir bir skor: kısa teklif 
 | **Ridge Regresyon** | **2,20** | **2,66** | **0,836** |
 | Random Forest | 2,88 | 3,41 | 0,731 |
 
+![Gerçek EKAP 2019–2026 Tenzilat ve Rekabet Trendi](../reports/ekap_gercek_trend.png)
+
+*Kaynak: İhaleGlobal Açık Veri API (CC BY 4.0) — 2024→2026 döneminde tek teklif oranı `%36,4`'ten `%15,0`'e gerilerken rekabet artışı ortalama tenzilatı `%15,0`'ten `%24,7`'ye taşımıştır.*
+
 ![Fiyat ve kırım oranı analizi prototipi](../reports/fiyat_kirim_prototip.png)
 
 ### 3.7 Şirket Profili & Otomatik İhale Uygunluk Motoru (v2.0)

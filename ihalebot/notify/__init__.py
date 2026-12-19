@@ -328,3 +328,187 @@ def notify_companies(ids: list[str] | None = None, dry_run: bool = False, limit:
                         errors += 1
                         log.warning("Şirket bildirimi gönderilemedi (sirket=%s, kanal=%s): %s", company["id"], kanal, e)
     return {"gonderilen": sent, "eslesen": matched, "hata": errors, "onizleme": preview}
+
+
+def notify_deadlines(days_ahead: int = 3, dry_run: bool = False) -> dict:
+    """Takip edilen ('inceleniyor'/'hazirlaniyor') ihaleler için son teklif tarihi yaklaşanlara hatırlatma gönderir."""
+    from datetime import timedelta
+    from html import escape
+
+    config.reload_env()
+    now_dt = datetime.now()
+    horizon = now_dt + timedelta(days=days_ahead)
+    sent, matched, errors, preview = 0, 0, 0, []
+
+    with db.connect() as conn:
+        comp_repo = db.CompanyRepository(conn)
+        track_repo = db.TrackingRepository(conn)
+        for company in comp_repo.list_active():
+            tracked = track_repo.list_for_company(company["id"])
+            for item in tracked:
+                if item.get("durum") not in ("inceleniyor", "hazirlaniyor"):
+                    continue
+                ihale_ts = item.get("ihale_tarihi")
+                if not ihale_ts:
+                    continue
+                try:
+                    dt = datetime.strptime(str(ihale_ts)[:16], "%Y-%m-%d %H:%M")
+                except ValueError:
+                    try:
+                        dt = datetime.strptime(str(ihale_ts)[:10], "%Y-%m-%d")
+                    except ValueError:
+                        continue
+                if not (now_dt <= dt <= horizon):
+                    continue
+
+                kalan_saat = max(1, int((dt - now_dt).total_seconds() // 3600))
+                kalan_gun = (dt.date() - now_dt.date()).days
+                kalan_str = f"{kalan_gun} gün" if kalan_gun >= 1 else f"{kalan_saat} saat"
+                kural_key = f"hatirlatma:{company['id']}:{days_ahead}g"
+                iid = str(item["ihale_id"])
+                if db.already_notified(conn, iid, "telegram", kural_key):
+                    continue
+                matched += 1
+
+                msg_plain = (
+                    f"⏰ Son Teklif Hatırlatması ({kalan_str} kaldı) — {company['ad']}\n"
+                    f"{item.get('baslik') or ''}\n"
+                    f"🏛 {item.get('kurum') or '-'} ({item.get('il') or '-'})\n"
+                    f"📅 İhale tarihi: {ihale_ts}  |  Durum: {item.get('durum')}\n"
+                    f"{item.get('url') or ''}"
+                )
+                msg_html = (
+                    f"⏰ <b>Son Teklif Hatırlatması ({escape(kalan_str)} kaldı)</b> — {escape(company['ad'])}\n"
+                    f"<b>{escape(item.get('baslik') or '')}</b>\n"
+                    f"🏛 {escape(item.get('kurum') or '-')} ({escape(item.get('il') or '-')})\n"
+                    f"📅 İhale tarihi: <code>{escape(str(ihale_ts))}</code>  |  Durum: {escape(str(item.get('durum') or '-'))}\n"
+                    f"{item.get('url') or ''}"
+                )
+                if dry_run:
+                    preview.append({
+                        "sirket": company["ad"], "ihale_id": iid, "kalan": kalan_str,
+                        "baslik": item.get("baslik"), "mesaj": msg_plain,
+                    })
+                    continue
+                try:
+                    send_telegram(msg_html, chat_id=company.get("telegram_chat_id") or None)
+                    db.mark_notified(conn, iid, "telegram", kural_key)
+                    sent += 1
+                except Exception as e:  # noqa: BLE001
+                    errors += 1
+                    log.warning("Son teklif hatırlatması gönderilemedi (sirket=%s): %s", company["id"], e)
+
+    return {"gonderilen": sent, "eslesen": matched, "hata": errors, "gun": days_ahead, "onizleme": preview}
+
+
+def build_daily_digest(company: dict, min_uygunluk: int = 65, limit: int = 8) -> dict:
+    """Bir şirket için günün en uygun aktif ihalelerinden özet (daily digest) raporu oluşturur."""
+    from html import escape
+    from ..services.matcher import EligibilityMatcher
+
+    matcher = EligibilityMatcher()
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+    with db.connect() as conn:
+        rows = [
+            db._decode(r)
+            for r in conn.execute(
+                """SELECT i.id, i.baslik, i.kurum, i.il, i.ihale_turu, i.alt_kategori,
+                          i.ihale_tarihi, i.yayin_tarihi, i.url, i.konu,
+                          a.tahmini_kategori, a.gereksinimler, a.risk_skoru, a.risk_seviye
+                   FROM ihaleler i LEFT JOIN analizler a ON a.ihale_id = i.id
+                   WHERE i.ihale_tarihi >= ?""",
+                (now_str,),
+            ).fetchall()
+        ]
+    ranked = matcher.rank_tenders(company, rows, min_score=min_uygunluk, limit=limit)
+    tarih = datetime.now().strftime("%d.%m.%Y")
+    plain_lines = [f"🗞️ Günlük İhale Özeti ({tarih}) — {company['ad']}", f"%{min_uygunluk}+ uygun {len(ranked)} aktif ihale:"]
+    html_lines = [f"🗞️ <b>Günlük İhale Özeti ({tarih})</b> — {escape(company['ad'])}",
+                  f"<b>%{min_uygunluk}+ uygun {len(ranked)} aktif ihale:</b>"]
+
+    for idx, r in enumerate(ranked, 1):
+        u = r["uygunluk"]
+        eksik = f" · Eksik: {', '.join(u['eksik_belgeler'][:2])}" if u.get("eksik_belgeler") else ""
+        plain_lines.append(
+            f"\n{idx}. [%{u['uygunluk_skoru']} {u['karar']}] {(r.get('baslik') or '')[:85]}\n"
+            f"   {r.get('kurum') or '-'} ({r.get('il') or '-'}) · 📅 {r.get('ihale_tarihi') or '-'}{eksik}\n"
+            f"   {r.get('url') or ''}"
+        )
+        html_lines.append(
+            f"\n{idx}. <b>%{u['uygunluk_skoru']} ({escape(u['karar'])})</b> — {escape((r.get('baslik') or '')[:85])}\n"
+            f"   🏛 {escape(r.get('kurum') or '-')} ({escape(r.get('il') or '-')}) · 📅 {escape(r.get('ihale_tarihi') or '-')}{escape(eksik)}\n"
+            f"   🔗 {r.get('url') or ''}"
+        )
+
+    return {
+        "tarih": tarih,
+        "sirket_id": company["id"],
+        "sirket": company["ad"],
+        "min_uygunluk": min_uygunluk,
+        "adet": len(ranked),
+        "kayitlar": [
+            {
+                "id": r["id"], "baslik": r.get("baslik"), "kurum": r.get("kurum"),
+                "il": r.get("il"), "ihale_tarihi": r.get("ihale_tarihi"), "url": r.get("url"),
+                "uygunluk_skoru": r["uygunluk"]["uygunluk_skoru"], "karar": r["uygunluk"]["karar"],
+                "eksik_belgeler": r["uygunluk"].get("eksik_belgeler", []),
+            }
+            for r in ranked
+        ],
+        "mesaj": "\n".join(plain_lines),
+        "mesaj_html": "\n".join(html_lines),
+    }
+
+
+def send_daily_digest(
+    company_id: int | None = None,
+    min_uygunluk: int = 65,
+    limit: int = 8,
+    kanal: str = "telegram",
+    dry_run: bool = False,
+) -> dict:
+    """Aktif şirketlere (veya tek bir şirkete) günlük uygun ihale özeti gönderir."""
+    config.reload_env()
+    sent, skipped, errors, digests = 0, 0, 0, []
+    today = datetime.now().strftime("%Y-%m-%d")
+
+    with db.connect() as conn:
+        repo = db.CompanyRepository(conn)
+        companies = [repo.get_by_id(company_id)] if company_id is not None else repo.list_active()
+        companies = [c for c in companies if c]
+
+    for comp in companies:
+        dig = build_daily_digest(comp, min_uygunluk=min_uygunluk, limit=limit)
+        if dig["adet"] == 0:
+            skipped += 1
+            continue
+        digest_key = f"ozet:{today}:{comp['id']}"
+        with db.connect() as conn:
+            if not dry_run and company_id is None and db.already_notified(conn, digest_key, kanal, "gunluk_ozet"):
+                skipped += 1
+                continue
+        if dry_run:
+            digests.append({k: v for k, v in dig.items() if k != "mesaj_html"})
+            continue
+        try:
+            if kanal == "telegram":
+                send_telegram(dig["mesaj_html"], chat_id=comp.get("telegram_chat_id") or None)
+            elif kanal == "email":
+                send_email(
+                    f"[İhale Bot · Günlük Özet] {dig['adet']} uygun ihale ({dig['tarih']})",
+                    dig["mesaj"],
+                    to_addr=comp.get("bildirim_eposta") or comp.get("eposta"),
+                )
+            else:
+                raise ValueError(f"Desteklenmeyen kanal: {kanal}")
+            with db.connect() as conn:
+                db.mark_notified(conn, digest_key, kanal, "gunluk_ozet")
+            sent += 1
+            digests.append({"sirket": comp["ad"], "adet": dig["adet"], "kanal": kanal})
+        except Exception as e:  # noqa: BLE001
+            errors += 1
+            log.warning("Günlük özet gönderilemedi (sirket=%s): %s", comp["id"], e)
+            if company_id is not None:
+                raise
+
+    return {"gonderilen": sent, "atlanan": skipped, "hata": errors, "ozetler": digests}

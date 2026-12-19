@@ -153,7 +153,7 @@ v2.0'ın en güçlü farkı bu: artık her firma kendi profilini oluşturup hang
   * İl×sektör harcama hacmi, yerli firma payı, doğrudan temin hacmi, Top-10 alıcı kurum/yüklenici ve ihale detayında anlık **EKAP il referans kartı**.
 * **Tekil Kırım Tahmini Prototipi (`price.py`):** Kendi EKAP CSV'sini yükleme + **5 Katlı CV Ridge MAE `2,20` puan (`R² = 0,836`)**.
 
-![Fiyat ve kırım prototipi](../reports/fiyat_kirim_prototip.png)
+![Gerçek EKAP 2019–2026 Tenzilat ve Rekabet Trendi](../reports/ekap_gercek_trend.png)
 
 <!--
 Konuşmacı Notu (Kişi 2 — ~45 sn):

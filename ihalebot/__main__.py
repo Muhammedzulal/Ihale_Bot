@@ -74,36 +74,65 @@ def cmd_fiyat(a):
 
 
 def cmd_notify(a):
-    from .notify import discover_telegram_chat_id, notify, send_test_notification
+    from .notify import (
+        discover_telegram_chat_id,
+        notify,
+        notify_companies,
+        notify_deadlines,
+        send_daily_digest,
+        send_test_notification,
+    )
     if a.check_bot:
         _print(discover_telegram_chat_id())
         return
     if a.test:
         _print(send_test_notification(kanal=a.kanal))
         return
+    if a.hatirlatma:
+        r = notify_deadlines(days_ahead=a.gun, dry_run=a.dry_run)
+        if a.dry_run:
+            for p in r.pop("onizleme", []):
+                print(f"--- [HATIRLATMA] {p['sirket']} ({p['kalan']})\n{p['mesaj']}\n")
+        else:
+            r.pop("onizleme", None)
+        _print(r)
+        return
+    if a.ozet:
+        r = send_daily_digest(min_uygunluk=a.min_uygunluk, limit=a.limit, kanal=a.kanal, dry_run=a.dry_run)
+        if a.dry_run:
+            for o in r.get("ozetler", []):
+                print(f"--- [ÖZET] {o['sirket']}\n{o['mesaj']}\n")
+        _print(r)
+        return
     r = notify(dry_run=a.dry_run, limit=a.limit)
+    rc = notify_companies(dry_run=a.dry_run, limit=a.limit)
     if a.dry_run:
         for p in r.pop("onizleme", [])[: a.limit]:
             print(f"--- [{p['kanal']}] {p['kural']}\n{p['mesaj']}\n")
+        for p in rc.pop("onizleme", [])[: a.limit]:
+            print(f"--- [ŞİRKET:{p['sirket']}] {p['kural']} (%{p['uygunluk_skoru']})\n{p['mesaj']}\n")
     else:
         r.pop("onizleme", None)
-    _print(r)
+        rc.pop("onizleme", None)
+    _print({"genel": r, "sirketler": rc})
 
 
 def run_once(pages: int = 10, mode: str = "requests") -> dict:
     from .analysis import run_analysis
     from .collector import collect
-    from .notify import notify, notify_companies
+    from .notify import notify, notify_companies, notify_deadlines
     c = collect(max_pages=pages, mode=mode)
     yeni_idler = c.pop("yeni_idler")
     an = run_analysis(retrain=True) if c["yeni"] else {"atlandi": "yeni kayıt yok"}
     n = notify(ids=yeni_idler) if c["yeni"] else {"gonderilen": 0}
     nc = notify_companies(ids=yeni_idler) if c["yeni"] else {"gonderilen": 0}
+    nh = notify_deadlines(days_ahead=3)
     return {
         "toplama": c,
         "analiz": an,
         "bildirim": {k: v for k, v in n.items() if k != "onizleme"},
         "sirket_bildirim": {k: v for k, v in nc.items() if k != "onizleme"},
+        "hatirlatma": {k: v for k, v in nh.items() if k != "onizleme"},
     }
 
 
@@ -206,12 +235,16 @@ def main(argv=None):
     s.add_argument("--yil", type=int, default=None, help="yıl filtresi (ör. 2025, 2026)")
     s.set_defaults(func=cmd_piyasa)
 
-    s = sub.add_parser("notify", help="bildirim gönder veya test et")
+    s = sub.add_parser("notify", help="bildirim gönder, hatırlatma veya günlük özet üret")
     s.add_argument("--dry-run", action="store_true", help="göndermeden eşleşen bildirimleri önizle")
     s.add_argument("--limit", type=int, default=5, help="tek seferde gönderilecek/önizlenecek en fazla bildirim")
     s.add_argument("--test", action="store_true", help="tek mesajlık canlı demo/test bildirimi gönder")
-    s.add_argument("--kanal", choices=["telegram", "email"], default="telegram", help="--test için kanal")
+    s.add_argument("--kanal", choices=["telegram", "email"], default="telegram", help="--test veya --ozet için kanal")
     s.add_argument("--check-bot", action="store_true", help="Telegram bot bağlantısını ve chat_id bilgisini sorgula")
+    s.add_argument("--hatirlatma", action="store_true", help="son teklif tarihi yaklaşan takip ihaleleri için hatırlatma")
+    s.add_argument("--gun", type=int, default=3, help="--hatirlatma için kalan gün eşiği (varsayılan 3)")
+    s.add_argument("--ozet", action="store_true", help="şirketler için günlük uygun ihale özeti (daily digest)")
+    s.add_argument("--min-uygunluk", type=int, default=65, help="--ozet için en düşük uygunluk skoru")
     s.set_defaults(func=cmd_notify)
 
     for name, fn, h in (("run", cmd_run, "collect + analyze + notify"), ("schedule", cmd_schedule, "periyodik çalıştır")):

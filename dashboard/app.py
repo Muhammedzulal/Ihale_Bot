@@ -915,6 +915,36 @@ with tab_liste:
         with st.expander("İlan metni"):
             st.text(d.get("metin") or "")
 
+    if len(show) >= 2:
+        with st.expander("⚖️ İki İhaleyi Yan Yana Kıyasla"):
+            id_list = show["id"].head(100).tolist()
+            lbl_map = {r["id"]: f"{str(r['baslik'])[:65]} ({r['il'] or '-'})" for _, r in show.head(100).iterrows()}
+            ca, cb = st.columns(2)
+            id_a = ca.selectbox("1. İhale", id_list, index=0, format_func=lambda x: lbl_map[x], key="cmp_a")
+            id_b = cb.selectbox("2. İhale", id_list, index=1, format_func=lambda x: lbl_map[x], key="cmp_b")
+            if id_a != id_b:
+                da, db_rec = detail(id_a), detail(id_b)
+                if da and db_rec:
+                    ra, rb = da.get("gereksinimler") or {}, db_rec.get("gereksinimler") or {}
+                    cmp_rows = [
+                        {"Kriter": "Kurum", "1. İhale": da.get("kurum") or "-", "2. İhale": db_rec.get("kurum") or "-"},
+                        {"Kriter": "İl / Tür", "1. İhale": f"{da.get('il') or '-'} · {da.get('ihale_turu') or '-'}", "2. İhale": f"{db_rec.get('il') or '-'} · {db_rec.get('ihale_turu') or '-'}"},
+                        {"Kriter": "İhale Tarihi", "1. İhale": da.get("ihale_tarihi") or "-", "2. İhale": db_rec.get("ihale_tarihi") or "-"},
+                        {"Kriter": "Katılım Zorluğu", "1. İhale": f"{(da.get('risk_skoru') or 0):.0f}/100 ({da.get('risk_seviye') or '-'})", "2. İhale": f"{(db_rec.get('risk_skoru') or 0):.0f}/100 ({db_rec.get('risk_seviye') or '-'})"},
+                        {"Kriter": "İş Deneyimi %", "1. İhale": f"%{ra['is_deneyim_orani']}" if ra.get("is_deneyim_orani") else "-", "2. İhale": f"%{rb['is_deneyim_orani']}" if rb.get("is_deneyim_orani") else "-"},
+                        {"Kriter": "Belge Sayısı", "1. İhale": str(len(ra.get("belgeler") or [])), "2. İhale": str(len(rb.get("belgeler") or []))},
+                        {"Kriter": "Numune / Yerli / Kısmi", "1. İhale": f"{'Evet' if ra.get('numune') else 'Hayır'} / {'Yerli' if ra.get('sadece_yerli') else 'Açık'} / {'Evet' if ra.get('kismi_teklif_verilebilir') else 'Hayır'}",
+                         "2. İhale": f"{'Evet' if rb.get('numune') else 'Hayır'} / {'Yerli' if rb.get('sadece_yerli') else 'Açık'} / {'Evet' if rb.get('kismi_teklif_verilebilir') else 'Hayır'}"},
+                    ]
+                    if company:
+                        ma, mb = MATCHER.evaluate(company, da), MATCHER.evaluate(company, db_rec)
+                        cmp_rows.insert(3, {
+                            "Kriter": f"Uygunluk ({company['ad']})",
+                            "1. İhale": f"%{ma.uygunluk_skoru} ({ma.karar})",
+                            "2. İhale": f"%{mb.uygunluk_skoru} ({mb.karar})",
+                        })
+                    st.dataframe(pd.DataFrame(cmp_rows), hide_index=True, width="stretch")
+
 # ------------------------------------------------------------------ 5. RİSK & ANOMALİ + GERİ BİLDİRİM
 with tab_analiz:
     a, b = st.columns(2)
@@ -1176,6 +1206,14 @@ with tab_fiyat:
                           f"{pred['benzer_sonuc_sayisi']} kayıt", delta_color="off")
                 if pred["asiri_dusuk_risk"]:
                     st.warning("Tahmini kırım oranı %25 eşiğini aşıyor — 4734 m.38 aşırı düşük teklif sorgulaması ihtimali yüksek.")
+                ref = ihaleglobal_client.get_province_benchmark(f_il)
+                if ref:
+                    st.info(
+                        f"📊 **Canlı EKAP İl Referansı ({ref['il']} · {ref['yil']}):** "
+                        f"Gerçek ortalama kırım **%{float(ref.get('tenzilat_ort') or 0):.1f}** · "
+                        f"Tek teklif oranı **%{float(ref.get('tek_teklif_pct') or 0):.1f}** "
+                        f"({int(ref.get('ihale_sayisi') or 0):,} EKAP ihalesi — {ref['kaynak']}).".replace(",", ".")
+                    )
 
 # ------------------------------------------------------------------ 8. BİLDİRİMLER & KURAL YÖNETİMİ
 with tab_bildirim:

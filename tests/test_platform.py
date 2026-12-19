@@ -398,3 +398,91 @@ def test_ihaleglobal_client_and_piyasa_api(tmp_db, tmp_path, monkeypatch):
     assert r_det.status_code == 200
     assert r_det.json()["piyasa_referans"]["tenzilat_ort"] == 19.8
 
+    r_pred = client.post("/fiyat/tahmin?piyasa=true", json={
+        "ihale_turu": "Mal Alımı",
+        "yaklasik_maliyet": 2_000_000,
+        "alt_kategori": "Gıda",
+        "teklif_sayisi": 5,
+        "il": "ANKARA",
+    })
+    assert r_pred.status_code == 200
+    assert r_pred.json()["ekap_il_referans"]["tenzilat_ort"] == 19.8
+
+
+def test_calendar_ics_deadline_digest_and_compare(tmp_db, monkeypatch):
+    from datetime import datetime, timedelta
+    from fastapi.testclient import TestClient
+    from api.main import app
+    from ihalebot import db
+    from ihalebot.analysis.requirements import extract
+    from ihalebot.collector.parser import parse_ad
+    from ihalebot.notify import notify_deadlines, send_daily_digest
+    from ihalebot.services.calendar_ics import tenders_to_ics
+
+    # 2 gün sonra bitecek acil ihale + 20 gün sonra bitecek normal ihale
+    soon_dt = (datetime.now() + timedelta(days=2)).strftime("%Y-%m-%d 10:30")
+    later_dt = (datetime.now() + timedelta(days=20)).strftime("%Y-%m-%d 14:00")
+
+    r1 = parse_ad(FIX[0]["ad"], FIX[0]["detail"])
+    r1["id"], r1["baslik"], r1["il"], r1["ihale_tarihi"] = "cmp_1", "Kurumsal Yazılım ve Sunucu Alımı", "ANKARA", soon_dt
+    r2 = parse_ad(FIX[1]["ad"], FIX[1]["detail"])
+    r2["id"], r2["baslik"], r2["il"], r2["ihale_tarihi"] = "cmp_2", "Bina Onarım ve Yapım İşi", "İSTANBUL", later_dt
+
+    with db.connect() as conn:
+        db.upsert_ihaleler(conn, [r1, r2])
+        db.upsert_analizler(conn, [
+            {"ihale_id": "cmp_1", "tahmini_kategori": "Yazılım", "kategori_guven": 0.9,
+             "gereksinimler": extract(r1["metin"]), "risk_skoru": 20.0, "risk_seviye": "Düşük",
+             "risk_nedenleri": [], "anomali_skoru": 0.1, "anomali_mi": 0, "anomali_nedenleri": [], "benzerler": []},
+            {"ihale_id": "cmp_2", "tahmini_kategori": "Yapım", "kategori_guven": 0.88,
+             "gereksinimler": extract(r2["metin"]), "risk_skoru": 45.0, "risk_seviye": "Orta",
+             "risk_nedenleri": [], "anomali_skoru": 0.2, "anomali_mi": 0, "anomali_nedenleri": [], "benzerler": []},
+        ])
+
+    # 1) ICS takvim üretimi
+    ics = tenders_to_ics([r1, r2])
+    assert "BEGIN:VCALENDAR" in ics and "BEGIN:VEVENT" in ics and "TRIGGER:-P3D" in ics
+
+    client = TestClient(app)
+    reg = client.post("/auth/kayit", json={
+        "ad": "Takvim Test Bilişim A.Ş.",
+        "eposta": "takvim@test.com",
+        "sifre": "Parola123",
+        "iller": ["ANKARA"],
+        "anahtar_kelimeler": ["yazılım", "sunucu"],
+        "telegram_chat_id": "777111",
+    })
+    assert reg.status_code == 200
+    headers = {"Authorization": f"Bearer {reg.json()['token']}"}
+
+    # Takibe al ve .ics indir
+    assert client.post("/sirket/takip", headers=headers, json={"ihale_id": "cmp_1", "durum": "hazirlaniyor", "notlar": "Acil"}).status_code == 200
+    r_ics_one = client.get("/ihaleler/cmp_1/takvim.ics")
+    assert r_ics_one.status_code == 200 and "text/calendar" in r_ics_one.headers["content-type"] and "Kurumsal Yaz" in r_ics_one.text
+    r_ics_all = client.get("/sirket/takip/takvim.ics", headers=headers)
+    assert r_ics_all.status_code == 200 and "BEGIN:VEVENT" in r_ics_all.text
+
+    # 2) Son teklif tarihi hatırlatması (tek sefer gönderilir, tekrarında mükerrer göndermez)
+    sent = []
+    monkeypatch.setattr("ihalebot.notify.send_telegram", lambda txt, chat_id=None: sent.append((chat_id, txt)))
+    d1 = notify_deadlines(days_ahead=3)
+    assert d1["gonderilen"] == 1 and sent[0][0] == "777111" and "Son Teklif Hatırlatması" in sent[0][1]
+    d2 = notify_deadlines(days_ahead=3)
+    assert d2["gonderilen"] == 0
+
+    # 3) Günlük özet (Daily Digest)
+    r_dig = client.get("/sirket/gunluk-ozet?min_uygunluk=50", headers=headers)
+    assert r_dig.status_code == 200 and r_dig.json()["adet"] >= 1
+    r_dig_send = client.post("/sirket/gunluk-ozet/gonder?kanal=telegram&min_uygunluk=50", headers=headers)
+    assert r_dig_send.status_code == 200 and r_dig_send.json()["gonderilen"] == 1
+    assert any("Günlük İhale Özeti" in msg for _, msg in sent)
+    assert send_daily_digest(min_uygunluk=50, dry_run=True)["ozetler"]
+
+    # 4) İki ihaleyi yan yana kıyaslama
+    r_cmp = client.get("/ihaleler/karsilastir?ids=cmp_1,cmp_2", headers=headers)
+    assert r_cmp.status_code == 200
+    cmp_body = r_cmp.json()
+    assert cmp_body["adet"] == 2
+    assert cmp_body["ihaleler"][0]["uygunluk"] is not None
+    assert cmp_body["ihaleler"][0]["id"] == "cmp_1" and cmp_body["ihaleler"][1]["id"] == "cmp_2"
+
